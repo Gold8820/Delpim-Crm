@@ -104,8 +104,73 @@ def test_filtros_combinados(client):
     assert cnpj(9) in docs(lista(client, pendente="contabilidade"))
     meta = client.get("/api/meta").json["perfil"]
     assert "CONTABILIDADE BATISTA" in meta["opcoes"]["escritorio_contabil"]
-    assert meta["opcoes"]["regiao1"] == ["Guarulhos – SP", "Zn Leste 12", "Zn Leste 2", "Zn Leste 4", "Zn Leste 7"]
+    assert meta["opcoes"]["regiao1"] == meta["regioes_cep"]           # filtro = lista completa da tabela de CEP
     assert "Revenda" in meta["tipos"] and len(meta["regioes_cep"]) == 81 and "Centro 1" in meta["regioes_cep"]
+
+
+def test_filtro_de_regiao_usa_a_classificacao_do_cadastro(client, consulta):
+    """Filtros de Região 1: todas as regiões da tabela, filtragem pelo valor gravado, combinação com outros filtros."""
+    from clientes import perfil
+    docs = lambda r: sorted(x["cnpj"].replace(".", "").replace("/", "").replace("-", "") for x in r["clientes"])
+    cab = CAB_CLIENTES + ["Vendedor"]
+    vendedores = {1: "Ana", 2: "Bruno", 3: "Ana", 4: "Ana", 5: "Bruno", 6: "Ana", 7: "Ana", 8: "Bruno", 9: ""}
+    # 6 e 7 no Centro 1 (Sé e República); os demais como em CEPS
+    mudar = {6: {"CEP": "01001-000"}, 7: {"CEP": "01002-000"}}
+    linhas = [l + [vendedores[i + 1]] for i, l in enumerate(linhas_clientes(mudar))]
+    etapa(client, "clientes", cab, linhas, nome="clientes-vendedor.xls", salvar_padrao=False)
+
+    # 1) todas as regiões da tabela aparecem no filtro (capital primeiro, depois municípios); nada de zona genérica
+    meta = client.get("/api/meta").json["perfil"]
+    opcoes = meta["opcoes"]["regiao1"]
+    assert len(opcoes) == 81 and set(opcoes) == set(perfil.REGIOES_CEP)
+    assert opcoes[:7] == ["Centro 1", "Centro 2", "Centro 3", "Centro 4", "Centro 5", "Centro 6", "Zn Leste 1"]
+    assert opcoes.index("Zn Leste 9") < opcoes.index("Zn Leste 10") < opcoes.index("Zn Sul 8") < opcoes.index("Arujá – SP")
+    assert not {"Zona Leste", "Zona Norte", "Zona Sul", "Zona Oeste", "Centro"} & set(opcoes)
+
+    # 2) cada região traz só os clientes gravados com ela (valor salvo no cadastro, conferido no banco)
+    def gravados(regiao):
+        return sorted(r[0] for r in consulta("SELECT cnpj FROM clientes WHERE regiao1 = %s", (regiao,)))
+    for regiao, esperado in (("Centro 1", [6, 7]), ("Zn Leste 7", [1, 5, 8]), ("Guarulhos – SP", [4])):
+        assert docs(lista(client, regiao1=regiao)) == gravados(regiao) == sorted(cnpj(n) for n in esperado), regiao
+    assert docs(lista(client, regiao1="Centro 2")) == []
+    assert docs(lista(client, regiao1="__vazio__")) == [cnpj(9)]             # sem Região 1 (CEP fora da tabela)
+
+    # 3) combinado com Ramo de atividade, vendedor e tipo de cliente (E: nenhum anula o outro)
+    assert docs(lista(client, regiao1="Zn Leste 7", vendedor="Bruno")) == sorted([cnpj(5), cnpj(8)])
+    assert docs(lista(client, regiao1="Zn Leste 7", vendedor="Bruno", tipo_cadastro="Ex-cliente")) == [cnpj(8)]
+    assert docs(lista(client, regiao1="Zn Leste 7", segmento="ADEGA")) == [cnpj(1)]
+    assert docs(lista(client, regiao1="Zn Leste 7", segmento="ADEGA", vendedor="Bruno")) == []
+    assert docs(lista(client, regiao1="Guarulhos – SP", segmento="MERCADO", vendedor="Ana", tipo_cadastro="Cliente")) == [cnpj(4)]
+    assert docs(lista(client, regiao1="Centro 1", tipo_cadastro="Cliente", vendedor="Ana")) == sorted([cnpj(6), cnpj(7)])
+    # 4) sem filtros: todos de volta
+    assert len(lista(client)["clientes"]) == 9
+
+
+def test_classificacao_antiga_por_zona_some_dos_filtros_e_pede_reclassificacao(client, consulta):
+    """Banco com a Região 1 gravada pela regra antiga (zonas): as zonas não viram opção de filtro, o aviso
+    "Classificar agora" aparece e, depois de reclassificar, o filtro encontra os clientes pela região nova."""
+    importar(client)
+    consulta("UPDATE clientes SET regiao1 = 'Zona Leste', perfil_auto = (perfil_auto - 'regiao1_cep') "
+             "|| '{\"regiao1\": \"Zona Leste\"}'::jsonb")
+    meta = client.get("/api/meta").json["perfil"]
+    assert meta["nunca_classificados"] == 9 and "Zona Leste" not in meta["opcoes"]["regiao1"]
+    assert lista(client, regiao1="Zn Leste 7")["clientes"] == []          # ainda não gravado
+    client.post("/api/perfil/reclassificar")
+    meta = client.get("/api/meta").json["perfil"]
+    assert meta["nunca_classificados"] == 0
+    assert len(lista(client, regiao1="Zn Leste 7")["clientes"]) == 3
+    assert lista(client, regiao1="Zona Leste")["clientes"] == []
+
+
+def test_regiao_manual_fora_da_tabela_continua_no_filtro(client):
+    importar(client)
+    cid = por_doc(client)[cnpj(6)]["id"]
+    atual = client.get(f"/api/clientes/{cid}").json
+    corpo = {k: atual[k] for k in ("codigo", "razao_social", "nome_fantasia", "cnpj", "cidade", "bairro")}
+    assert client.put(f"/api/clientes/{cid}", json={**corpo, "perfil": {"regiao1": "Rota Especial"}}).status_code == 200
+    opcoes = client.get("/api/meta").json["perfil"]["opcoes"]["regiao1"]
+    assert opcoes[-1] == "Rota Especial" and len(opcoes) == 82
+    assert [c["id"] for c in lista(client, regiao1="Rota Especial")["clientes"]] == [cid]
 
 
 def test_edicao_manual_preservada_na_reimportacao(client):

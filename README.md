@@ -288,6 +288,8 @@ cliente ou pelo botão "Classificar agora" / "Reclassificar carteira agora" (`cl
   CEP do cliente muda para outro prefixo da tabela. **Região 2:** o campo Bairro (nunca recebe a Região 1).
   Para atualizar a tabela: troque o CSV em `dados/` e rode `python scripts/gerar_regioes_cep.py` (gera
   `clientes/regioes_cep.py`); depois "Reclassificar carteira agora". Configurações mostra a tabela e consulta um CEP.
+  O filtro de Região 1 lista as 81 regiões da tabela (capital primeiro, depois municípios) e filtra pelo valor gravado
+  no cadastro. Enquanto houver clientes com a Região 1 gravada pela regra antiga, a tela mostra "Classificar agora".
 - **Vendedor:** editável na ficha e em lote; preservado nas importações sem coluna de vendedor.
 - **Edição manual** preservada; só é substituída se a informação da planilha que gerou o valor mudar.
 - **Diagnóstico** (Configurações e fim da importação): identificados e pendentes por campo, situação contratual,

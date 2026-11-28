@@ -49,10 +49,10 @@ def meta():
         "perfil": {"opcoes": repo.list_perfil_opcoes(db), "tipos": list(perfil.TIPOS),
                    "rotulos": perfil.ROTULOS,
                    "situacoes_contratuais": list(perfil.SITUACOES_CONTRATUAIS),
-                   "regioes_cep": list(perfil.REGIOES_CEP),
+                   "regioes_cep": perfil.regioes_ordenadas(),
                    "pendencias": perfil.ROTULOS_PENDENCIA,
                    "nunca_classificados": db.execute(
-                       "SELECT COUNT(*) FROM clientes WHERE perfil_auto = '{}'::jsonb").fetchone()[0]},
+                       f"SELECT COUNT(*) FROM clientes c WHERE {perfil.DESATUALIZADO}").fetchone()[0]},
         "faixas": describe_faixas(repo.load_faixas(db)),
         "ufs": UFS,
         "campos": [{"chave": k, "rotulo": v} for k, v in FIELD_LABELS.items()],

@@ -22,6 +22,12 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 
 ## 4. ESTADO ATUAL
 
+### Rodada 16 — filtros de Região usam a classificação da tabela de CEP — 372 testes
+- **Causa:** as opções do filtro vinham dos valores gravados (`list_perfil_opcoes`), e o banco ainda tinha as zonas antigas porque a carteira não tinha sido reclassificada; a ficha mostrava a região nova só como informação calculada do CEP.
+- **Opções:** Região 1 = as 81 regiões da tabela (`perfil.regioes_ordenadas()`: capital primeiro — Centro 1…6, Zn Leste 1…12, Zn Norte, Zn Oeste, Zn Sul — depois municípios) + valores digitados à mão fora da tabela; zonas antigas gravadas automaticamente não aparecem. A ficha usa a mesma lista. A consulta (`_where`) já filtrava pelo valor gravado, com E entre todos os filtros.
+- **Reclassificação pendente:** `perfil.DESATUALIZADO` (perfil_auto vazio ou sem `regiao1_cep`) alimenta `nunca_classificados`: o aviso "Classificar agora" aparece enquanto a Região 1 gravada for da regra antiga. **No banco real (24/11 → 28/11) os 1.279 clientes ainda têm as zonas antigas: é preciso clicar em "Classificar agora" no Worker de validação.**
+- **Testes:** todas as regiões no filtro; Centro 1, Zn Leste 7 e Guarulhos – SP só com os clientes gravados nelas; combinação com Ramo, vendedor e tipo; banco com zonas antigas → aviso e filtro corretos após reclassificar; região manual fora da tabela continua no filtro.
+
 ### Rodada 15 — Região 1 pela tabela oficial de regiões por CEP — 370 testes
 - **Fonte:** `dados/base_cep_regioes_bairros_atendidos.csv` (8.479 prefixos, 81 regiões; exceção explícita no `.gitignore`, sem dado de cliente). `scripts/gerar_regioes_cep.py` gera `clientes/regioes_cep.py` (93 faixas; a linha "08200 a 08299" vale para os prefixos sem linha própria). Teste garante que o módulo confere com o CSV.
 - **Regra:** `perfil.regiao_por_cep()` (5 primeiros dígitos, bisect). Região 1 = `REGIAO_DA_PLANILHA` exata; sem CEP válido ou sem correspondência → vazia/pendente. Região 2 continua o bairro. O mapeamento de bairros → zona (Configurações) e "(Zona X)" no bairro deixaram de existir; o registro `mapa_regioes` em `configuracoes_sistema` fica no banco, sem uso (nada apagado).

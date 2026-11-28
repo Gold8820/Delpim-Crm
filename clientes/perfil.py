@@ -124,6 +124,15 @@ REGIOES_CEP = regioes_cep.REGIOES
 _INICIOS = [f[0] for f in regioes_cep.FAIXAS]
 
 
+def regioes_ordenadas() -> list[str]:
+    """As regiões da tabela: primeiro as da capital (Centro 1…6, Zn Leste 1…12, Zn Norte, Zn Oeste, Zn Sul, em ordem
+    numérica), depois os municípios em ordem alfabética."""
+    def chave(nome):
+        capital = 0 if re.match(r"(CENTRO|ZN) ", norm(nome)) else 1
+        return [capital] + [(0, int(p), "") if p.isdigit() else (1, 0, norm(p)) for p in re.split(r"(\d+)", nome) if p]
+    return sorted(REGIOES_CEP, key=chave)
+
+
 def prefixo_cep(cep) -> str | None:
     """Os 5 primeiros dígitos de um CEP válido (8 dígitos depois de tirar pontuação), ou None."""
     digitos = re.sub(r"\D", "", str(cep or ""))
@@ -317,6 +326,9 @@ def reclassificar(db, ids: list[int] | None = None) -> dict:
 
 # --------------------------------------------------------------------------- diagnóstico
 
+# Classificação gravada ausente ou anterior à regra atual da Região 1 (tabela de CEP): precisa reclassificar.
+DESATUALIZADO = "(c.perfil_auto = '{}'::jsonb OR NOT (c.perfil_auto ? 'regiao1_cep'))"
+
 # "Pendente de identificação": campo que a classificação automática não conseguiu preencher.
 PENDENCIAS = {
     "tipo_cadastro": "c.tipo_cadastro IS NULL",
@@ -334,7 +346,7 @@ def diagnostico(db) -> dict:
     pend = ", ".join(f"COUNT(*) FILTER (WHERE {cond}) AS p_{k}" for k, cond in PENDENCIAS.items())
     r = db.execute(
         "SELECT COUNT(*) AS total, "
-        "COUNT(*) FILTER (WHERE c.perfil_auto = '{}'::jsonb) AS nunca_classificados, "
+        f"COUNT(*) FILTER (WHERE {DESATUALIZADO}) AS nunca_classificados, "
         "COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM contratos ct WHERE ct.cliente_id = c.id)) AS contratados, "
         "COUNT(*) FILTER (WHERE c.escritorio_contabil IS NOT NULL) AS com_escritorio, "
         "COUNT(*) FILTER (WHERE " + " OR ".join(f"({c})" for c in PENDENCIAS.values()) + ") AS com_pendencia, "

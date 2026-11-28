@@ -38,14 +38,14 @@
     const aviso = $("#perfil-aviso"), nunca = meta().nunca_classificados || 0;
     aviso.hidden = !nunca;
     aviso.innerHTML = nunca ? `<span><b>${nunca.toLocaleString("pt-BR")}</b> cliente(s) ainda não passaram pela classificação
-      automática (tipo, contabilidade e regiões). Isso acontece sozinho a cada importação.</span>
+      automática atual (tipo, contabilidade e Região 1 pela tabela de CEP). Isso acontece sozinho a cada importação.</span>
       <button type="button" class="btn btn-sm btn-primary" id="pf-classificar">Classificar agora</button>` : "";
     // listas de sugestões da ficha
     const dl = (id, campo) => { $(id).innerHTML = (meta().opcoes[campo] || []).map((v) => `<option value="${esc(v)}">`).join(""); };
     dl("#dl-pf-escritorio", "escritorio_contabil");
     dl("#dl-pf-regiao2", "regiao2"); dl("#dl-vendedores", "vendedor");
     // Região 1: os nomes da tabela oficial de CEP (exatamente como estão) e valores já usados no cadastro
-    const r1 = [...new Set([...(meta().regioes_cep || []), ...(meta().opcoes.regiao1 || [])])];
+    const r1 = meta().opcoes.regiao1 || [];
     $("#dl-pf-regiao1").innerHTML = r1.map((v) => `<option value="${esc(v)}">`).join("");
     $("#pf-tipo_cadastro").innerHTML = opt("", "— Sem classificação") + meta().tipos.map((t) => opt(t, t)).join("");
   }
