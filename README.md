@@ -269,7 +269,7 @@ Menu **Configurações de importação** → seção **Configuração da Curva A
 ## Perfil comercial (classificação automática e filtros)
 
 Campos preenchidos e **gravados no banco** a cada importação (inclusive reimportação sem alterações), ao salvar um
-cliente, ao salvar o mapa de regiões ou pelo botão "Classificar agora" (`clientes/perfil.py`). O nome original não muda.
+cliente ou pelo botão "Classificar agora" / "Reclassificar carteira agora" (`clientes/perfil.py`). O nome original não muda.
 
 - **Tipo de cliente:** Razão Social ou Nome Fantasia começando com `(INATIVO)` → Ex-cliente; REVENDA ou FORNECEDOR
   explícitos no início do nome → Revenda / Fornecedor ("(REVENDA JORGE JAPONES)" entre parênteses não conta); nome
@@ -280,12 +280,18 @@ cliente, ao salvar o mapa de regiões ou pelo botão "Classificar agora" (`clien
   digitação comuns), sem telefone. "CONTABILIDADE NÃO UTILIZA" / "SOLICITAR CONTATO" nunca viram nome de escritório.
 - **Ramo de atividade:** o único filtro de classificação por atividade (coluna Ramo Atividade da planilha). No
   cadastro é uma lista suspensa com os valores já cadastrados, com "Outro (digitar)…" para um ramo novo.
-- **Região 1:** zona pelo mapeamento de bairros configurável (Configurações; inicial: distritos de São Paulo).
-  "(Zona Leste)" escrito no bairro vale mais. Sem regra → pendente (nunca inventada). **Região 2:** o campo Bairro.
+- **Região 1:** classificação regional da **tabela oficial por CEP** (`dados/base_cep_regioes_bairros_atendidos.csv`,
+  coluna `REGIAO_DA_PLANILHA`: 81 regiões como Centro 1…6, Zn Leste 1…12, Zn Norte/Oeste/Sul com subdivisões e
+  municípios como "Guarulhos – SP", "Osasco – SP", "Campinas"), pelos 5 primeiros dígitos do CEP. Nomes exatamente
+  como na tabela; `BAIRROS_ATENDIDOS` aparece na ficha como complemento. CEP ausente ou sem correspondência → Região 1
+  vazia e pendente (nunca inventada, nada de zona genérica). Região 1 manual é preservada; só é substituída quando o
+  CEP do cliente muda para outro prefixo da tabela. **Região 2:** o campo Bairro (nunca recebe a Região 1).
+  Para atualizar a tabela: troque o CSV em `dados/` e rode `python scripts/gerar_regioes_cep.py` (gera
+  `clientes/regioes_cep.py`); depois "Reclassificar carteira agora". Configurações mostra a tabela e consulta um CEP.
 - **Vendedor:** editável na ficha e em lote; preservado nas importações sem coluna de vendedor.
 - **Edição manual** preservada; só é substituída se a informação da planilha que gerou o valor mudar.
 - **Diagnóstico** (Configurações e fim da importação): identificados e pendentes por campo, situação contratual,
-  tipos, bairros mais frequentes sem regra e CSV dos pendentes (`/api/perfil/pendentes.csv`). Filtro
+  tipos, clientes sem CEP / com CEP fora da tabela (prefixos mais frequentes) e CSV dos pendentes (`/api/perfil/pendentes.csv`). Filtro
   "Pendentes de identificação" na tela principal. Aviso na tela quando há clientes ainda não classificados.
 - Planilhas reais (banco de teste, 1.274 clientes): tipo 1.274/0 pendentes; segmento 1.196/78; contabilidade
   1.047/227; Região 1 509/765 (bairros sem regra); Região 2 1.248/26 (sem bairro); 484 contratados, 790 sem contrato.

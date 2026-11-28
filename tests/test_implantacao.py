@@ -159,11 +159,25 @@ def test_gitignore_mantem_somente_o_fixture_sintetico_de_testes():
     assert "!.env.example" in padroes
 
 
+# Tabelas de referência sem nenhum dado de cliente (só prefixos de CEP, regiões e bairros).
+REFERENCIAS_PERMITIDAS = {"dados/base_cep_regioes_bairros_atendidos.csv"}
+
+
+def test_referencia_de_cep_nao_tem_dados_de_clientes():
+    import csv
+    with open(ROOT / "dados" / "base_cep_regioes_bairros_atendidos.csv", encoding="utf-8-sig", newline="") as f:
+        leitor = csv.reader(f)
+        assert next(leitor) == ["CEP_PREFIXO_5", "REGIAO_DA_PLANILHA", "BAIRROS_ATENDIDOS"]
+        assert all(len(linha) == 3 for linha in leitor)
+
+
 def test_planilhas_e_bancos_no_projeto_sao_somente_os_de_teste():
     """Inclui a pasta data/ (onde ficaria o SQLite real): só os fixtures de teste podem existir no repositório."""
     proibidos = []
     for p in ROOT.rglob("*"):
         if not p.is_file() or any(parte in PASTAS_GERADAS for parte in p.relative_to(ROOT).parts):
+            continue
+        if p.relative_to(ROOT).as_posix() in REFERENCIAS_PERMITIDAS:
             continue
         if p.suffix.lower() in {".xlsx", ".xls", ".csv", ".db", ".sqlite", ".sqlite3"} and "fixtures" not in p.parts:
             proibidos.append(p)

@@ -123,6 +123,18 @@ def test_planilhas_reais_importadas_em_duas_etapas(client, consulta):
           d["situacao_contratual"], d["contabilidade"])
     assert d["nunca_classificados"] == 0 and d["situacao_contratual"]["Contratado"] > 400
 
+    # Região 1 = tabela oficial de CEP, para todos os clientes reais; Região 2 = bairro (nunca a cópia da Região 1)
+    from clientes import perfil as regras
+    print("REGIÃO 1 PELO CEP:", d["regiao1_cep"])
+    com_regiao = 0
+    for cep, bairro, r1, r2 in consulta("SELECT cep, bairro, regiao1, regiao2 FROM clientes"):
+        achado = regras.regiao_por_cep(cep)
+        assert r1 == (achado["regiao"] if achado else None), (cep, r1)
+        assert r2 == ((" ".join(bairro.split()) or None) if bairro else None)
+        com_regiao += r1 is not None
+    assert com_regiao > 1000 and not any(r.startswith("Zona ") for (r,) in consulta(
+        "SELECT DISTINCT regiao1 FROM clientes WHERE regiao1 IS NOT NULL"))
+
     # reimportação idêntica: nada novo, nada duplicado
     antes = [consulta(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ("clientes", "contratos", "contrato_valores")]
     _, _, again_c = etapa(client, cli, "clientes")

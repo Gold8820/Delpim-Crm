@@ -1,7 +1,7 @@
 """Perfil comercial de ponta a ponta: importação → classificação → filtros → edição manual → reimportação."""
 from test_importacao_automatica import CAB_CLIENTES, CAB_CONTRATOS, cnpj, etapa, linha_cliente, linha_contrato
 
-CLIENTES = [  # (n, razão social, nome fantasia, bairro, cidade, ramo)
+CLIENTES = [  # (n, razão social, nome fantasia, bairro, cidade, ramo)  — CEP em CEPS
     (1, "A M DO NASCIMENTO ADEGA * ADEGA PRONTO SOCORRO LOJA 1", "ADEGA PRONTO SOCORRO LOJA 1 * CONTABILIDADE DETECTA",
      "Penha", "São Paulo", "ADEGA"),
     (2, "(INATIVO) HORTIFRUTI ALEXANDRINO LUCIANA MARCOS FREIRE * CONTABILIDADE BATISTA", "", "Parque da Mooca",
@@ -19,12 +19,19 @@ CLIENTES = [  # (n, razão social, nome fantasia, bairro, cidade, ramo)
 ]
 
 
+# Região 1 = tabela oficial por CEP: 03634 Zn Leste 7 (Penha), 03164 Zn Leste 2, 03310 Zn Leste 4,
+# 07171 Guarulhos – SP, 08200 Zn Leste 12; 6 sem CEP e 9 com CEP fora da tabela ficam sem Região 1.
+CEPS = {1: "03634-000", 2: "03164-000", 3: "03310-000", 4: "07171-010", 5: "03634-010", 6: "", 7: "08200-100",
+        8: "03634-020", 9: "97650-000"}
+
+
 def linhas_clientes(mudar=None):
     mudar = mudar or {}
     out = []
     for n, razao, fantasia, bairro, cidade, ramo in CLIENTES:
         out.append(linha_cliente(n, cnpj(n), **{"Razão Social": razao, "Nome Fantasia": fantasia, "Bairro": bairro,
-                                               "Cidade": cidade, "Ramo Atividade": ramo, **mudar.get(n, {})}))
+                                               "Cidade": cidade, "Ramo Atividade": ramo, "CEP": CEPS[n],
+                                               **mudar.get(n, {})}))
     return out
 
 
@@ -51,23 +58,29 @@ def test_importacao_classifica_e_relata_duvidas(client, consulta):
     c = por_doc(client)
     a = c[cnpj(1)]
     assert (a["tipo_cadastro"], a["escritorio_contabil"], a["regiao1"], a["regiao2"],
-            a["situacao_contratual"]) == ("Cliente", "CONTABILIDADE DETECTA", "Zona Leste", "Penha", "Contratado")
+            a["situacao_contratual"]) == ("Cliente", "CONTABILIDADE DETECTA", "Zn Leste 7", "Penha", "Contratado")
+    assert a["regiao_cep"] == {"prefixo": "03634", "regiao": "Zn Leste 7",       # bairros atendidos: complemento
+                               "bairros_atendidos": "PENHA – Penha / Vila Esperança /Vila Ré / Cidade A. E. Carvalho"}
     assert "situacao_contabil" not in a and "segmento_nome" not in a       # campos removidos não aparecem na API
     # salvo nos campos do banco (não só calculado na tela)
     assert tuple(consulta("SELECT escritorio_contabil, regiao1, perfil_auto->>'escritorio_contabil' FROM clientes "
-                          "WHERE cnpj = %s", (cnpj(1),))[0].values()) == ("CONTABILIDADE DETECTA", "Zona Leste", "CONTABILIDADE DETECTA")
+                          "WHERE cnpj = %s", (cnpj(1),))[0].values()) == ("CONTABILIDADE DETECTA", "Zn Leste 7", "CONTABILIDADE DETECTA")
     assert a["razao_social"].startswith("A M DO NASCIMENTO")        # o nome original não é alterado
     assert c[cnpj(2)]["tipo_cadastro"] == "Ex-cliente" and c[cnpj(2)]["razao_social"].startswith("(INATIVO)")
     assert c[cnpj(2)]["regiao2"] == "Parque da Mooca" and c[cnpj(2)]["situacao_contratual"] == "Contratado"
     assert c[cnpj(3)]["tipo_cadastro"] == "Revenda" and c[cnpj(3)]["escritorio_contabil"] is None
     m = c[cnpj(4)]
     assert m["escritorio_contabil"] is None and m["segmento"] == "MERCADO"   # ramo de atividade da planilha
-    assert m["regiao1"] is None and m["regiao2"] == "Cidade Jardim Cumbica"     # Guarulhos não mapeado: não inventa
+    assert m["regiao1"] == "Guarulhos – SP" and m["regiao2"] == "Cidade Jardim Cumbica"   # nome exato da tabela
     assert m["tipo_cadastro"] == "Cliente" and m["situacao_contratual"] == "Cliente sem contrato"
     assert c[cnpj(5)]["tipo_cadastro"] == "Contabilidade" and c[cnpj(5)]["escritorio_contabil"] is None
-    assert c[cnpj(6)]["tipo_cadastro"] == "Cliente"
+    assert c[cnpj(6)]["tipo_cadastro"] == "Cliente" and c[cnpj(6)]["regiao1"] is None     # sem CEP
+    assert c[cnpj(6)]["regiao2"] == "Vila Nhocune"                         # a Região 2 não copia a Região 1
+    assert c[cnpj(7)]["regiao1"] == "Zn Leste 12" and c[cnpj(2)]["regiao1"] == "Zn Leste 2"
     assert c[cnpj(7)]["tipo_cadastro"] == "Cliente" and c[cnpj(7)]["situacao_contratual"] == "Cliente sem contrato"
-    assert c[cnpj(9)]["regiao1"] == "Zona Leste" and c[cnpj(9)]["escritorio_contabil"] is None
+    # CEP fora da tabela: sem Região 1, mesmo com "(Zona Leste)" escrito no bairro (nada de zona genérica)
+    assert c[cnpj(9)]["regiao1"] is None and c[cnpj(9)]["regiao_cep"] is None
+    assert c[cnpj(9)]["escritorio_contabil"] is None
     duvidas = feito_k["perfil"]["duvidas"]
     assert [(d["documento"].replace(".", "").replace("/", "").replace("-", ""), d["campo"]) for d in duvidas] == [
         (cnpj(9), "Escritório de contabilidade")]
@@ -76,18 +89,23 @@ def test_importacao_classifica_e_relata_duvidas(client, consulta):
 def test_filtros_combinados(client):
     importar(client)
     docs = lambda r: sorted(x["cnpj"].replace(".", "").replace("/", "").replace("-", "") for x in r["clientes"])
-    assert docs(lista(client, tipo_cadastro="Revenda", regiao1="Zona Leste")) == [cnpj(3)]
+    assert docs(lista(client, tipo_cadastro="Revenda", regiao1="Zn Leste 4")) == [cnpj(3)]
+    assert docs(lista(client, regiao1="Zn Leste 7")) == sorted([cnpj(1), cnpj(5), cnpj(8)])
+    assert docs(lista(client, regiao1="Zn Leste 7", regiao2="Penha", contrato="sim")) == sorted([cnpj(1), cnpj(5)])
+    assert docs(lista(client, regiao1="Guarulhos – SP")) == [cnpj(4)]
+    assert docs(lista(client, regiao1="Zn Leste")) == []        # filtro pelo nome exato, não por zona genérica
     assert docs(lista(client, contrato="nao")) == sorted(cnpj(n) for n in (3, 4, 6, 7, 8, 9))
     assert docs(lista(client, tipo_cadastro="Ex-cliente", escritorio_contabil="contabilidade batista")) == \
         sorted([cnpj(2), cnpj(8)])
     assert docs(lista(client, segmento="ADEGA")) == [cnpj(1)]                 # Ramo de atividade
-    assert docs(lista(client, segmento="mercado", regiao1="Zona Leste")) == []      # combinado com outro filtro
+    assert docs(lista(client, segmento="mercado", regiao1="Zn Leste 7")) == []      # combinado com outro filtro
     assert docs(lista(client, regiao2="Penha", contrato="sim")) == sorted([cnpj(1), cnpj(5)])
-    assert docs(lista(client, pendente="regiao1")) == sorted([cnpj(4), cnpj(6)])   # Guarulhos e Vila Nhocune sem regra
+    assert docs(lista(client, pendente="regiao1")) == sorted([cnpj(6), cnpj(9)])   # sem CEP / CEP fora da tabela
     assert cnpj(9) in docs(lista(client, pendente="contabilidade"))
     meta = client.get("/api/meta").json["perfil"]
     assert "CONTABILIDADE BATISTA" in meta["opcoes"]["escritorio_contabil"]
-    assert meta["opcoes"]["regiao1"] == ["Zona Leste"] and "Revenda" in meta["tipos"]
+    assert meta["opcoes"]["regiao1"] == ["Guarulhos – SP", "Zn Leste 12", "Zn Leste 2", "Zn Leste 4", "Zn Leste 7"]
+    assert "Revenda" in meta["tipos"] and len(meta["regioes_cep"]) == 81 and "Centro 1" in meta["regioes_cep"]
 
 
 def test_edicao_manual_preservada_na_reimportacao(client):
@@ -112,6 +130,45 @@ def test_edicao_manual_preservada_na_reimportacao(client):
     etapa(client, "clientes", CAB_CLIENTES, linhas_clientes({6: {"Razão Social": "(INATIVO) DIOGO DA SILVA ALMEIDA COSTA"}}))
     d = client.get(f"/api/clientes/{cid}").json
     assert (d["tipo_cadastro"], d["regiao1"]) == ("Ex-cliente", "Zona Leste")
+    # CEP fora da tabela cadastrado: sem correspondência, a Região 1 manual não é sobrescrita
+    etapa(client, "clientes", CAB_CLIENTES, linhas_clientes({6: {"CEP": "97650-000"}}))
+    assert client.get(f"/api/clientes/{cid}").json["regiao1"] == "Zona Leste"
+
+
+def test_regiao1_manual_e_mudanca_de_cep(client, consulta):
+    importar(client)
+    cid = por_doc(client)[cnpj(1)]["id"]
+    atual = client.get(f"/api/clientes/{cid}").json
+    campos = ("codigo", "razao_social", "nome_fantasia", "cnpj", "cidade", "bairro", "cep")
+    corpo = {k: atual[k] for k in campos}
+    # edição manual da Região 1 (valor diferente da tabela) é preservada na reimportação com o mesmo CEP
+    r = client.put(f"/api/clientes/{cid}", json={**corpo, "perfil": {"regiao1": "Zn Leste 8"}})
+    assert r.status_code == 200 and r.json["regiao1"] == "Zn Leste 8" and "regiao1" in r.json["perfil_manual"]
+    importar(client)
+    assert client.get(f"/api/clientes/{cid}").json["regiao1"] == "Zn Leste 8"
+    # o CEP do cliente mudou para outro prefixo da tabela: a nova classificação substitui
+    r = client.put(f"/api/clientes/{cid}", json={**corpo, "cep": "01001-000"})
+    assert r.status_code == 200 and r.json["regiao1"] == "Centro 1" and "regiao1" not in r.json["perfil_manual"]
+    assert r.json["regiao2"] == "Penha"                                  # a Região 2 continua o bairro
+    # novo cadastro manual: a Região 1 vem do CEP
+    novo = client.post("/api/clientes", json={"codigo": "N-1", "razao_social": "MERCADO NOVO LTDA",
+                                              "cnpj": "11.222.333/0001-81", "cep": "07171-010", "bairro": "Cumbica",
+                                              "cidade": "Guarulhos"})
+    assert novo.status_code == 201, novo.json
+    assert (novo.json["regiao1"], novo.json["regiao2"]) == ("Guarulhos – SP", "Cumbica")
+    # a classificação antiga por zona (antes da tabela de CEP) é substituída quando não é manual
+    consulta("UPDATE clientes SET regiao1 = 'Zona Leste', perfil_auto = perfil_auto - 'regiao1_cep' "
+             "|| '{\"regiao1\": \"Zona Leste\"}'::jsonb WHERE cnpj = %s", (cnpj(3),))
+    client.post("/api/perfil/reclassificar")
+    assert por_doc(client)[cnpj(3)]["regiao1"] == "Zn Leste 4"
+
+
+def test_consulta_de_cep_e_tabela(client):
+    r = client.get("/api/regioes/cep", query_string={"cep": "03726-000"}).json
+    assert r["encontrado"] and r["regiao"] == "Zn Leste 8" and r["prefixo"] == "03726" and r["bairros_atendidos"]
+    assert client.get("/api/regioes/cep", query_string={"cep": "97650000"}).json == {"cep_valido": True,
+                                                                                     "encontrado": False}
+    assert client.get("/api/regioes/cep", query_string={"cep": "123"}).json["cep_valido"] is False
 
 
 def test_vendedor_da_planilha_e_em_lote(client):
@@ -129,14 +186,14 @@ def test_vendedor_da_planilha_e_em_lote(client):
     assert len(lista(client, vendedor="ana")["clientes"]) == 3
 
 
-def test_mapeamento_de_regioes_configuravel(client):
+def test_tabela_de_regioes_em_configuracoes(client):
     importar(client)
-    atual = client.get("/api/configuracoes/regioes").json
-    assert "São Paulo; Penha; Zona Leste" in atual["texto"]
-    r = client.put("/api/configuracoes/regioes", json={"texto": atual["texto"] + "\nGuarulhos; ; Grande SP"})
-    assert r.status_code == 200, r.json
-    assert por_doc(client)[cnpj(4)]["regiao1"] == "Grande SP"
-    assert client.put("/api/configuracoes/regioes", json={"texto": "Guarulhos"}).status_code == 400
+    t = client.get("/api/configuracoes/regioes").json
+    regioes = {r["regiao"]: r for r in t["regioes"]}
+    assert len(regioes) == 81 and t["prefixos"] == 8479 and t["fonte"] == "base_cep_regioes_bairros_atendidos.csv"
+    assert regioes["Zn Leste 7"]["clientes"] == 3 and regioes["Guarulhos – SP"]["clientes"] == 1
+    assert regioes["Centro 1"]["clientes"] == 0 and regioes["Centro 1"]["bairros_atendidos"]
+    assert client.put("/api/configuracoes/regioes", json={"texto": "x"}).status_code == 405   # tabela é só leitura
     assert client.post("/api/perfil/reclassificar").json["processados"] == 9
 
 
@@ -147,14 +204,16 @@ def test_diagnostico_e_pendentes(client):
     assert d["total"] == 9 and d["nunca_classificados"] == 0
     assert campos["tipo_cadastro"] == (9, 0)
     assert "segmento_nome" not in campos
-    assert campos["regiao1"] == (7, 2)                  # Guarulhos e Vila Nhocune sem regra
+    assert campos["regiao1"] == (7, 2)                  # 6 sem CEP; 9 com CEP fora da tabela
+    assert d["regiao1_cep"]["sem_cep"] == 1 and d["regiao1_cep"]["fora_da_tabela"] == 1
+    assert d["regiao1_cep"]["prefixos_fora"] == [{"prefixo": "97650", "cidade": "São Paulo", "clientes": 1}]
     assert campos["regiao2"] == (9, 0)
     assert campos["contabilidade"] == (4, 5)            # 3, 4, 6, 7 e 9 sem escritório; 5 é o próprio escritório
     assert d["situacao_contratual"] == {"Contratado": 3, "Cliente sem contrato": 6}
     assert d["tipos"]["Ex-cliente"] == 3 and "Lead" not in d["tipos"]
     csv = client.get("/api/perfil/pendentes.csv")
     texto = csv.data.decode("utf-8-sig")
-    assert csv.status_code == 200 and "Pendente de identificação" in texto and "Região 1" in texto
+    assert csv.status_code == 200 and "Pendente de identificação" in texto and "Região 1 (CEP)" in texto
 
 
 def test_clientes_existentes_nunca_classificados_aparecem_no_meta(client, consulta):
@@ -174,5 +233,5 @@ def test_reimportacao_sem_alteracoes_preenche_clientes_antigos(client, consulta)
     assert feito["clientes_novos"] == 0 and feito["clientes_atualizados"] == 0      # nada mudou no cadastro...
     assert feito["perfil"]["diagnostico"]["nunca_classificados"] == 0               # ...mas o perfil foi preenchido
     c = por_doc(client)[cnpj(1)]
-    assert (c["escritorio_contabil"], c["regiao1"], c["regiao2"]) == ("CONTABILIDADE DETECTA", "Zona Leste", "Penha")
-    assert len(lista(client, segmento="ADEGA", regiao1="Zona Leste")["clientes"]) == 1
+    assert (c["escritorio_contabil"], c["regiao1"], c["regiao2"]) == ("CONTABILIDADE DETECTA", "Zn Leste 7", "Penha")
+    assert len(lista(client, segmento="ADEGA", regiao1="Zn Leste 7")["clientes"]) == 1

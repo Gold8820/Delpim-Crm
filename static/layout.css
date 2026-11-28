@@ -288,3 +288,13 @@ dialog.modal { border-radius: 12px; max-height: calc(100vh - 32px); width: calc(
 }
 
 .ramo-novo { margin-top: 6px; }
+
+/* Região 1 pela tabela oficial de CEP (ficha do cliente e Configurações) */
+.regiao-cep { margin: 0; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.regiao-cep .dica.manual { font-size: 12px; }
+.cep-consulta { max-width: 220px; margin-top: 8px; }
+.cep-consulta input { max-width: 220px; }
+.tabela-cep { margin-top: 10px; }
+.tabela-cep-scroll { max-height: 420px; overflow-y: auto; }
+.tabela-cep .diag-tabela { max-width: none; }
+.tabela-cep td { vertical-align: top; overflow-wrap: anywhere; }

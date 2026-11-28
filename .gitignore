@@ -21,6 +21,8 @@ uploads/
 
 # Exceção: fixture sintético usado pelos testes de migração (dados fictícios)
 !tests/fixtures/etapa1.db
+# Exceção: tabela oficial de regiões por CEP (só prefixos, regiões e bairros; nenhum dado de cliente)
+!dados/base_cep_regioes_bairros_atendidos.csv
 
 # Cloudflare Workers (segredos locais e pacotes gerados pelo pywrangler)
 .dev.vars

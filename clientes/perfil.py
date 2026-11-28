@@ -3,8 +3,9 @@
 Campos (colunas da tabela clientes):
   tipo_cadastro        Ex-cliente ((INATIVO)), Revenda, Fornecedor, Contabilidade (explícitos no nome) ou Cliente
   escritorio_contabil  escritório de contabilidade VINCULADO ao cliente (não é a categoria do cliente)
-  regiao1              zona (Zona Leste...), pelo mapeamento de bairros configurável
-  regiao2              o campo Bairro do cadastro, como está
+  regiao1              classificação regional da tabela oficial por CEP (REGIAO_DA_PLANILHA: Centro 1, Zn Leste 3,
+                       Guarulhos – SP...), pelos 5 primeiros dígitos do CEP. Sem correspondência fica vazia.
+  regiao2              o campo Bairro do cadastro, como está (nunca recebe o valor da Região 1)
 A situação contratual (Contratado / Cliente sem contrato) não é guardada: vem sempre dos contratos relacionados.
 Expressões como "CONTABILIDADE NÃO UTILIZA" e "SOLICITAR CONTATO" são reconhecidas só para não virarem nome de
 escritório. O ramo de atividade é o campo `segmento` do cadastro (coluna Ramo Atividade da planilha).
@@ -20,9 +21,12 @@ ser que a informação da planilha que gerou o valor automático MUDE (por exemp
 """
 from __future__ import annotations
 
+import bisect
 import json
 import re
 import unicodedata
+
+from . import regioes_cep
 
 TIPOS = ("Cliente", "Ex-cliente", "Revenda", "Fornecedor", "Contabilidade")
 SITUACOES_CONTRATUAIS = ("Contratado", "Cliente sem contrato")
@@ -114,114 +118,57 @@ def _nome_escritorio(texto: str) -> str | None:
 
 # --------------------------------------------------------------------------- regiões
 
-_ZONAS = {"LESTE": "Zona Leste", "NORTE": "Zona Norte", "SUL": "Zona Sul", "OESTE": "Zona Oeste", "CENTRO": "Centro"}
-
-# Mapeamento inicial (editável em Configurações > Regiões): os 96 distritos da cidade de São Paulo por zona.
-# Região 2 = distrito. Um bairro do cadastro "pertence" ao distrito quando contém o nome dele como palavras
-# inteiras (Parque da Mooca → Mooca). Outras cidades só têm região se forem cadastradas no mapeamento.
-_DISTRITOS_SP = {
-    "Centro": "Bela Vista, Bom Retiro, Cambuci, Consolação, Liberdade, República, Santa Cecília, Sé",
-    "Zona Oeste": "Alto de Pinheiros, Barra Funda, Butantã, Itaim Bibi, Jaguara, Jaguaré, Jardim Paulista, Lapa, "
-                  "Morumbi, Perdizes, Pinheiros, Raposo Tavares, Rio Pequeno, Vila Leopoldina, Vila Sônia",
-    "Zona Norte": "Anhanguera, Brasilândia, Cachoeirinha, Casa Verde, Freguesia do Ó, Jaçanã, Jaraguá, Limão, "
-                  "Mandaqui, Perus, Pirituba, Santana, São Domingos, Tremembé, Tucuruvi, Vila Guilherme, "
-                  "Vila Maria, Vila Medeiros",
-    "Zona Sul": "Campo Belo, Campo Grande, Campo Limpo, Capão Redondo, Cidade Ademar, Cidade Dutra, Cursino, "
-                "Grajaú, Ipiranga, Jabaquara, Jardim Ângela, Jardim São Luís, Marsilac, Moema, Parelheiros, "
-                "Pedreira, Sacomã, Santo Amaro, Saúde, Socorro, Vila Andrade, Vila Mariana",
-    "Zona Leste": "Água Rasa, Aricanduva, Artur Alvim, Belém, Brás, Cangaíba, Carrão, Cidade Líder, "
-                  "Cidade Tiradentes, Ermelino Matarazzo, Guaianases, Iguatemi, Itaim Paulista, Itaquera, "
-                  "Jardim Helena, José Bonifácio, Lajeado, Mooca, Pari, Parque do Carmo, Penha, Ponte Rasa, "
-                  "São Lucas, São Mateus, São Miguel, São Rafael, Sapopemba, Tatuapé, Vila Curuçá, Vila Formosa, "
-                  "Vila Jacuí, Vila Matilde, Vila Prudente",
-}
-# Bairros frequentes no cadastro que não contêm o nome do distrito (Região 2 = o próprio bairro do cadastro).
-_BAIRROS_SP = {
-    "Zona Leste": "Belenzinho, Catumbi, Engenheiro Goulart, Vila Ré, Cidade Antônio Estevão de Carvalho, "
-                  "Vila Carmosina, Vila Gomes Cardim, Burgo Paulista, Fazenda da Juta, Parque Císper, "
-                  "Parque Savoy City, Jardim Adutora, Guaianazes",
-    "Zona Norte": "Parada Inglesa, Itaberaba, Vila Penteado",
-}
-MAPA_PADRAO = [{"cidade": "São Paulo", "bairro": b.strip(), "regiao1": zona}
-               for fonte in (_DISTRITOS_SP, _BAIRROS_SP) for zona, lista in fonte.items() for b in lista.split(",")]
+# Tabela oficial (dados/base_cep_regioes_bairros_atendidos.csv → clientes/regioes_cep.py): uma classificação
+# regional por prefixo de 5 dígitos do CEP. Os nomes são usados exatamente como estão na tabela.
+REGIOES_CEP = regioes_cep.REGIOES
+_INICIOS = [f[0] for f in regioes_cep.FAIXAS]
 
 
-def mapa_para_texto(mapa: list[dict]) -> str:
-    return "\n".join(f"{m['cidade']}; {m.get('bairro') or ''}; {m['regiao1']}" for m in mapa)
+def prefixo_cep(cep) -> str | None:
+    """Os 5 primeiros dígitos de um CEP válido (8 dígitos depois de tirar pontuação), ou None."""
+    digitos = re.sub(r"\D", "", str(cep or ""))
+    return digitos[:5] if len(digitos) == 8 else None
 
 
-def mapa_de_texto(texto: str) -> tuple[list[dict], list[str]]:
-    """Linhas "Cidade; Bairro; Região 1" (bairro vazio = a cidade toda). Retorna (mapa, erros)."""
-    mapa, erros = [], []
-    for n, linha in enumerate(str(texto or "").splitlines(), 1):
-        if not linha.strip() or linha.lstrip().startswith("#"):
-            continue
-        partes = [p.strip() for p in linha.split(";")] + ["", "", ""]
-        cidade, bairro, r1 = partes[:3]
-        if not cidade or not r1:
-            erros.append(f"Linha {n}: informe ao menos a cidade e a Região 1.")
-            continue
-        if any(len(p) > MAX_LEN for p in (cidade, bairro, r1)):
-            erros.append(f"Linha {n}: texto muito longo.")
-            continue
-        mapa.append({"cidade": cidade, "bairro": bairro, "regiao1": r1})
-    if len(mapa) > 5000:
-        erros.append("O mapeamento aceita até 5.000 linhas.")
-    return mapa, erros
+def regiao_por_cep(cep) -> dict | None:
+    """{"prefixo", "regiao", "bairros_atendidos"} da tabela oficial, ou None sem CEP válido / sem correspondência."""
+    prefixo = prefixo_cep(cep)
+    if prefixo is None:
+        return None
+    n = int(prefixo)
+    k = bisect.bisect_right(_INICIOS, n) - 1
+    if k < 0:
+        return None
+    ini, fim, r, b = regioes_cep.FAIXAS[k]
+    if not ini <= n <= fim:
+        return None
+    return {"prefixo": prefixo, "regiao": regioes_cep.REGIOES[r], "bairros_atendidos": regioes_cep.BAIRROS[b]}
 
 
-def _compilar_mapa(mapa: list[dict]) -> dict:
-    por_cidade: dict = {}
-    for m in mapa:
-        c = por_cidade.setdefault(norm(m["cidade"]), {"cidade": None, "bairros": []})
-        if m.get("bairro"):
-            c["bairros"].append((norm(m["bairro"]), m["regiao1"]))
-        else:
-            c["cidade"] = m["regiao1"]
-    return por_cidade
+def resumo_tabela_cep() -> list[dict]:
+    """Regiões da tabela com a quantidade de prefixos e os bairros atendidos (para Configurações)."""
+    por_regiao: dict[str, dict] = {}
+    for ini, fim, r, b in regioes_cep.FAIXAS:
+        item = por_regiao.setdefault(regioes_cep.REGIOES[r], {"regiao": regioes_cep.REGIOES[r], "prefixos": 0,
+                                                             "bairros_atendidos": []})
+        item["prefixos"] += fim - ini + 1
+        if regioes_cep.BAIRROS[b] not in item["bairros_atendidos"]:
+            item["bairros_atendidos"].append(regioes_cep.BAIRROS[b])
+    return sorted(por_regiao.values(), key=lambda x: x["regiao"])
 
 
-def _palavras(texto: str) -> str:
-    return " " + re.sub(r"[^A-Z0-9]+", " ", texto).strip() + " "
-
-
-def _contem(frase: str, trecho: str) -> bool:
-    """`trecho` aparece em `frase` como palavras inteiras (Vila Maria ≠ Vila Mariana). Sem regex: CPU baixa."""
-    if len(trecho) <= 2:
-        return frase.strip() == trecho
-    return trecho in frase and _palavras(trecho) in _palavras(frase)
-
-
-def identificar_regiao(bairro, cidade, mapa_compilado: dict) -> tuple[str | None, str | None, str | None]:
-    """(região 1, região 2, dúvida). Região 2 = o bairro do cadastro, como está. A Região 1 vem do mapeamento
-    (ou de "(Zona Leste)" escrito no bairro); sem regra correspondente fica vazia (nunca é inventada)."""
+def identificar_regiao(cep, bairro) -> tuple[str | None, str | None, str | None]:
+    """(região 1, região 2, prefixo do CEP usado). Região 1 = classificação da tabela oficial pelo CEP (vazia sem
+    correspondência: nunca é inventada nem trocada por uma zona genérica). Região 2 = o bairro do cadastro."""
     regiao2 = re.sub(r"\s+", " ", str(bairro or "")).strip()[:MAX_LEN] or None
-    b = norm(regiao2)
-    zona_explicita = None
-    if (m := re.search(r"\bZONA (LESTE|NORTE|SUL|OESTE)\b", b)):
-        zona_explicita = _ZONAS[m.group(1)]
-        b = re.sub(r"\s+", " ", re.sub(r"\(?\bZONA \w+\b\)?", " ", b)).strip()
-    if zona_explicita:                 # o que está escrito no bairro vale mais que o mapeamento
-        return zona_explicita, regiao2, None
-    regras = mapa_compilado.get(norm(cidade))
-    if not regras:
-        return None, regiao2, None
-    if b:
-        achados = [x for x in regras["bairros"] if _contem(b, x[0])]
-        if achados:
-            maior = max(achados, key=lambda x: len(x[0]))
-            conflito = [x for x in achados if x is not maior and x[0] not in maior[0] and x[1] != maior[1]]
-            if conflito:
-                return None, regiao2, (f"bairro “{regiao2}” corresponde a mais de uma região "
-                                       f"({maior[1]} e {conflito[0][1]}).")
-            return maior[1], regiao2, None
-    return regras["cidade"], regiao2, None
+    achado = regiao_por_cep(cep)
+    return (achado["regiao"], regiao2, achado["prefixo"]) if achado else (None, regiao2, None)
 
 
 # --------------------------------------------------------------------------- identificação
 
-def identificar(razao, fantasia, *, bairro=None, cidade=None, ramo=None, tem_contrato=False,
-                mapa_compilado: dict | None = None) -> tuple[dict, list[tuple[str, str]]]:
+def identificar(razao, fantasia, *, cep=None, bairro=None, cidade=None, ramo=None,
+                tem_contrato=False) -> tuple[dict, list[tuple[str, str]]]:
     """Valores automáticos dos campos do perfil e as dúvidas encontradas [(campo, motivo)]."""
     raz, fan = _analisar(razao), _analisar(fantasia)
     duvidas: list[tuple[str, str]] = []
@@ -282,9 +229,7 @@ def identificar(razao, fantasia, *, bairro=None, cidade=None, ramo=None, tem_con
             if soltas:
                 duvidas.append(("escritorio_contabil", f"menção a contabilidade fora do padrão (“{soltas[0]}”)."))
 
-    regiao1, regiao2, duvida_regiao = identificar_regiao(bairro, cidade, mapa_compilado or _compilar_mapa(MAPA_PADRAO))
-    if duvida_regiao:
-        duvidas.append(("regiao1", duvida_regiao))
+    regiao1, regiao2, _ = identificar_regiao(cep, bairro)
 
     valores = {"tipo_cadastro": tipo, "escritorio_contabil": escritorio, "regiao1": regiao1, "regiao2": regiao2}
     return valores, duvidas
@@ -301,26 +246,21 @@ def _json(value, padrao):
     return value if isinstance(value, type(padrao)) else padrao
 
 
-def carregar_mapa(db) -> list[dict]:
-    row = db.execute("SELECT valor FROM configuracoes_sistema WHERE chave = 'mapa_regioes'").fetchone()
-    salvo = _json(row["valor"], []) if row else None
-    return salvo if salvo else [dict(m) for m in MAPA_PADRAO]
-
-
-def salvar_mapa(db, mapa: list[dict]) -> None:
-    from .repository import now
-    db.execute("INSERT INTO configuracoes_sistema (chave, valor, atualizado_em) VALUES ('mapa_regioes', %s::jsonb, %s) "
-               "ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em",
-               (json.dumps(mapa, ensure_ascii=False), now()))
-
-
 def mesclar(atual: dict, auto_antigo: dict, manuais: set, novo_auto: dict) -> tuple[dict, set]:
-    """Valor final de cada campo, respeitando as edições manuais. Retorna (valores, manuais)."""
+    """Valor final de cada campo, respeitando as edições manuais. Retorna (valores, manuais).
+
+    Região 1 editada à mão só é substituída quando o CEP do cliente muda para outro prefixo que tem correspondência
+    na tabela (`regiao1_cep` em perfil_auto guarda o prefixo usado). A troca da regra antiga (zona pelo bairro) pela
+    tabela de CEP não apaga uma Região 1 manual."""
     valores, manuais = {}, set(manuais)
     for campo in CAMPOS:
         novo = novo_auto.get(campo)
         if campo in manuais:
-            mudou = novo is not None and novo != auto_antigo.get(campo)
+            if campo == "regiao1":
+                cep_antigo = auto_antigo.get("regiao1_cep")
+                mudou = novo is not None and cep_antigo is not None and novo_auto.get("regiao1_cep") != cep_antigo
+            else:
+                mudou = novo is not None and novo != auto_antigo.get(campo)
             if mudou and not (campo == "tipo_cadastro" and novo in _TIPOS_FRACOS):
                 valores[campo] = novo
                 manuais.discard(campo)
@@ -339,17 +279,17 @@ def reclassificar(db, ids: list[int] | None = None) -> dict:
     from .repository import now
     from .validation import display_name, format_cnpj
 
-    mapa = _compilar_mapa(carregar_mapa(db))
     filtro, params = ("WHERE c.id = ANY(%s::bigint[])", ([int(i) for i in ids],)) if ids is not None else ("", ())
     rows = db.execute(
-        "SELECT c.id, c.codigo, c.cnpj, c.razao_social, c.nome_fantasia, c.bairro, c.cidade, c.segmento, "
+        "SELECT c.id, c.codigo, c.cnpj, c.razao_social, c.nome_fantasia, c.cep, c.bairro, c.cidade, c.segmento, "
         f"{', '.join('c.' + k for k in CAMPOS)}, c.perfil_auto, c.perfil_manual, "
         "EXISTS (SELECT 1 FROM contratos ct WHERE ct.cliente_id = c.id) AS tem_contrato "
         f"FROM clientes c {filtro} ORDER BY c.id", params).fetchall()
     mudancas, duvidas, por_tipo = [], [], {}
     for r in rows:
-        novo_auto, dv = identificar(r["razao_social"], r["nome_fantasia"], bairro=r["bairro"], cidade=r["cidade"],
-                                    ramo=r["segmento"], tem_contrato=bool(r["tem_contrato"]), mapa_compilado=mapa)
+        novo_auto, dv = identificar(r["razao_social"], r["nome_fantasia"], cep=r["cep"], bairro=r["bairro"],
+                                    cidade=r["cidade"], ramo=r["segmento"], tem_contrato=bool(r["tem_contrato"]))
+        novo_auto["regiao1_cep"] = prefixo_cep(r["cep"]) if novo_auto["regiao1"] else None
         auto_antigo = _json(r["perfil_auto"], {})
         manuais = set(_json(r["perfil_manual"], []))
         atual = {k: r[k] for k in CAMPOS}
@@ -385,8 +325,8 @@ PENDENCIAS = {
     "regiao1": "c.regiao1 IS NULL",
     "regiao2": "c.regiao2 IS NULL",
 }
-ROTULOS_PENDENCIA = {"tipo_cadastro": "Tipo de cliente",
-                     "contabilidade": "Contabilidade", "regiao1": "Região 1", "regiao2": "Região 2 (bairro)"}
+ROTULOS_PENDENCIA = {"tipo_cadastro": "Tipo de cliente", "contabilidade": "Contabilidade",
+                     "regiao1": "Região 1 (CEP)", "regiao2": "Região 2 (bairro)"}
 
 
 def diagnostico(db) -> dict:
@@ -412,12 +352,24 @@ def diagnostico(db) -> dict:
         "contabilidade": {"escritorio": r["com_escritorio"]},
         "situacao_contratual": {"Contratado": r["contratados"], "Cliente sem contrato": total - r["contratados"]},
         "tipos": tipos,
-        # bairros mais frequentes sem regra de Região 1: o que vale a pena incluir no mapeamento
-        "bairros_sem_regiao": [{"cidade": c, "bairro": b, "clientes": q} for c, b, q in db.execute(
-            "SELECT MIN(cidade) AS cidade, MIN(bairro) AS bairro, COUNT(*) AS q FROM clientes "
-            "WHERE regiao1 IS NULL AND bairro IS NOT NULL "
-            "GROUP BY lower(unaccent(cidade)), lower(unaccent(bairro)) ORDER BY 3 DESC, 2 LIMIT 15").fetchall()],
+        "regiao1_cep": _diagnostico_cep(db),
     }
+
+
+def _diagnostico_cep(db) -> dict:
+    """Por que a Região 1 ficou vazia: sem CEP válido ou CEP fora da tabela oficial (prefixos mais frequentes)."""
+    sem_cep, fora = 0, {}
+    for r in db.execute("SELECT cep, cidade FROM clientes WHERE regiao1 IS NULL").fetchall():
+        prefixo = prefixo_cep(r["cep"])
+        if prefixo is None:
+            sem_cep += 1
+        elif regiao_por_cep(r["cep"]) is None:
+            item = fora.setdefault(prefixo, {"prefixo": prefixo, "cidade": r["cidade"], "clientes": 0})
+            item["clientes"] += 1
+    ordenados = sorted(fora.values(), key=lambda x: (-x["clientes"], x["prefixo"]))
+    return {"sem_cep": sem_cep, "fora_da_tabela": sum(x["clientes"] for x in ordenados),
+            "prefixos_fora": ordenados[:15], "regioes_na_tabela": len(REGIOES_CEP),
+            "prefixos_na_tabela": regioes_cep.TOTAL_PREFIXOS}
 
 
 def pendentes(db) -> list[dict]:
@@ -425,11 +377,11 @@ def pendentes(db) -> list[dict]:
     from .validation import display_name, format_cnpj
     cols = ", ".join(f"({cond}) AS p_{k}" for k, cond in PENDENCIAS.items())
     rows = db.execute(
-        f"SELECT c.codigo, c.cnpj, c.razao_social, c.nome_fantasia, c.bairro, c.cidade, {cols} FROM clientes c "
+        f"SELECT c.codigo, c.cnpj, c.razao_social, c.nome_fantasia, c.cep, c.bairro, c.cidade, {cols} FROM clientes c "
         "WHERE " + " OR ".join(f"({c})" for c in PENDENCIAS.values()) + " ORDER BY c.codigo").fetchall()
     return [{"codigo": r["codigo"], "documento": format_cnpj(r["cnpj"]) or "", "nome": display_name(dict(r)),
              "razao_social": r["razao_social"] or "", "nome_fantasia": r["nome_fantasia"] or "",
-             "bairro": r["bairro"] or "", "cidade": r["cidade"] or "",
+             "cep": r["cep"] or "", "bairro": r["bairro"] or "", "cidade": r["cidade"] or "",
              "pendentes": ", ".join(ROTULOS_PENDENCIA[k] for k in PENDENCIAS if r[f"p_{k}"])} for r in rows]
 
 

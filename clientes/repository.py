@@ -35,6 +35,9 @@ def serialize(row: Mapping) -> dict:
         data["perfil_manual"] = manual if isinstance(manual, list) else []
     if "tem_contrato" in keys:
         data["situacao_contratual"] = "Contratado" if row["tem_contrato"] else "Cliente sem contrato"
+    if "regiao1" in keys:
+        # informação complementar da tabela oficial de CEP (não é gravada: vem sempre do CEP atual)
+        data["regiao_cep"] = perfil.regiao_por_cep(row["cep"])
     return data
 
 

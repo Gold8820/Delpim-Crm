@@ -49,6 +49,7 @@ def meta():
         "perfil": {"opcoes": repo.list_perfil_opcoes(db), "tipos": list(perfil.TIPOS),
                    "rotulos": perfil.ROTULOS,
                    "situacoes_contratuais": list(perfil.SITUACOES_CONTRATUAIS),
+                   "regioes_cep": list(perfil.REGIOES_CEP),
                    "pendencias": perfil.ROTULOS_PENDENCIA,
                    "nunca_classificados": db.execute(
                        "SELECT COUNT(*) FROM clientes WHERE perfil_auto = '{}'::jsonb").fetchone()[0]},
@@ -196,37 +197,32 @@ def perfil_pendentes_csv():
     import io
     buffer = io.StringIO()
     w = csv.writer(buffer, delimiter=";")
-    w.writerow(["Código", "Documento", "Cliente", "Razão social", "Nome fantasia", "Bairro", "Cidade",
+    w.writerow(["Código", "Documento", "Cliente", "Razão social", "Nome fantasia", "CEP", "Bairro", "Cidade",
                 "Pendente de identificação"])
     for p in perfil.pendentes(get_db()):
-        w.writerow([p["codigo"], p["documento"], p["nome"], p["razao_social"], p["nome_fantasia"], p["bairro"],
-                    p["cidade"], p["pendentes"]])
+        w.writerow([p["codigo"], p["documento"], p["nome"], p["razao_social"], p["nome_fantasia"], p["cep"],
+                    p["bairro"], p["cidade"], p["pendentes"]])
     return Response("\ufeff" + buffer.getvalue(), content_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="pendentes-de-identificacao.csv"'})
 
 
 @bp.get("/api/configuracoes/regioes")
 def regioes_get():
-    mapa = perfil.carregar_mapa(get_db())
-    return jsonify({"texto": perfil.mapa_para_texto(mapa), "linhas": len(mapa)})
+    """Tabela oficial de regiões por CEP (somente leitura) com quantos clientes estão em cada região."""
+    clientes = {r["regiao1"]: r["q"] for r in get_db().execute(
+        "SELECT regiao1, COUNT(*) AS q FROM clientes WHERE regiao1 IS NOT NULL GROUP BY regiao1").fetchall()}
+    regioes = [{**r, "clientes": clientes.get(r["regiao"], 0)} for r in perfil.resumo_tabela_cep()]
+    return jsonify({"fonte": "base_cep_regioes_bairros_atendidos.csv", "regioes": regioes,
+                    "prefixos": perfil.regioes_cep.TOTAL_PREFIXOS})
 
 
-@bp.put("/api/configuracoes/regioes")
-def regioes_put():
-    """Salva o mapeamento geográfico (Cidade; Bairro; Região 1; Região 2) e reclassifica a carteira."""
-    body = request.get_json(silent=True)
-    texto = body.get("texto") if isinstance(body, dict) else None
-    if not isinstance(texto, str) or len(texto) > 400_000:
-        return error("Dados inválidos.")
-    mapa, erros = perfil.mapa_de_texto(texto)
-    if erros:
-        return error("Corrija o mapeamento: " + " ".join(erros[:5]))
-    db = get_db()
-    perfil.salvar_mapa(db, mapa if mapa else [dict(m) for m in perfil.MAPA_PADRAO])
-    resultado = perfil.reclassificar(db)
-    db.commit()
-    return jsonify({**resultado, "linhas": len(mapa), "texto": perfil.mapa_para_texto(perfil.carregar_mapa(db)),
-                    "mensagem": f"Mapeamento salvo. {resultado['alterados']} cliente(s) com classificação alterada."})
+@bp.get("/api/regioes/cep")
+def regiao_cep():
+    """Classificação regional de um CEP (pelos 5 primeiros dígitos), para o formulário do cliente."""
+    cep = str(request.args.get("cep", ""))[:20]
+    achado = perfil.regiao_por_cep(cep)
+    return jsonify({"cep_valido": perfil.prefixo_cep(cep) is not None, "encontrado": achado is not None,
+                    **(achado or {})})
 
 
 @bp.get("/api/clientes/<int:client_id>")

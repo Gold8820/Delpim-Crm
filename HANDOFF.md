@@ -22,6 +22,14 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 
 ## 4. ESTADO ATUAL
 
+### Rodada 15 — Região 1 pela tabela oficial de regiões por CEP — 370 testes
+- **Fonte:** `dados/base_cep_regioes_bairros_atendidos.csv` (8.479 prefixos, 81 regiões; exceção explícita no `.gitignore`, sem dado de cliente). `scripts/gerar_regioes_cep.py` gera `clientes/regioes_cep.py` (93 faixas; a linha "08200 a 08299" vale para os prefixos sem linha própria). Teste garante que o módulo confere com o CSV.
+- **Regra:** `perfil.regiao_por_cep()` (5 primeiros dígitos, bisect). Região 1 = `REGIAO_DA_PLANILHA` exata; sem CEP válido ou sem correspondência → vazia/pendente. Região 2 continua o bairro. O mapeamento de bairros → zona (Configurações) e "(Zona X)" no bairro deixaram de existir; o registro `mapa_regioes` em `configuracoes_sistema` fica no banco, sem uso (nada apagado).
+- **Manual:** `perfil_auto.regiao1_cep` guarda o prefixo usado; Região 1 manual só é trocada quando o CEP muda para outro prefixo da tabela (a troca da regra antiga não apaga manual; CEP sem correspondência não apaga manual).
+- **API/tela:** `regiao_cep` {prefixo, regiao, bairros_atendidos} em cada cliente; `GET /api/regioes/cep?cep=`; `GET /api/configuracoes/regioes` = tabela (somente leitura; PUT removido → 405); `meta.perfil.regioes_cep` (sugestões da Região 1); diagnóstico `regiao1_cep` (sem CEP, fora da tabela, prefixos mais frequentes); CSV de pendentes com CEP. Ficha mostra a classificação do CEP e avisa ao trocar o CEP.
+- **Planilhas reais:** Região 1 preenchida em 1.167 de 1.274 (antes 509 por zona); 26 sem CEP e 81 com CEP fora da tabela (outras cidades/estados).
+- **Banco:** nenhuma alteração de estrutura. A classificação nova é gravada quando a carteira for reclassificada (botão ou importação).
+
 ### Rodada 14 — remoção de Atendimento contábil e de Segmento (fica só Ramo de atividade) — 368 testes
 - **Atendimento contábil (`situacao_contabil`)** removido da ficha, API (`/api/meta`, filtros, serialização), diagnóstico e regras de `perfil.py`. "NÃO UTILIZA"/"SOLICITAR CONTATO" continuam reconhecidos só para não virarem nome de escritório; agora contam como contabilidade pendente.
 - **Segmento (`segmento_nome`, duas palavras do nome fantasia)** removido do cálculo, ficha, filtros, pendências e diagnóstico. Fica **Ramo de atividade** (coluna `segmento`): filtro único e lista suspensa no cadastro (valores existentes + "Outro (digitar)…").
