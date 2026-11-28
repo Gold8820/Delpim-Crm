@@ -123,17 +123,18 @@ def test_planilhas_reais_importadas_em_duas_etapas(client, consulta):
           d["situacao_contratual"], d["contabilidade"])
     assert d["nunca_classificados"] == 0 and d["situacao_contratual"]["Contratado"] > 400
 
-    # Região 1 = tabela oficial de CEP, para todos os clientes reais; Região 2 = bairro (nunca a cópia da Região 1)
+    # Região 1 (Zona) e Região 2 (subdivisão) = tabela oficial de CEP, para todos os clientes reais
     from clientes import perfil as regras
-    print("REGIÃO 1 PELO CEP:", d["regiao1_cep"])
+    print("REGIÕES PELO CEP:", d["regiao1_cep"])
     com_regiao = 0
-    for cep, bairro, r1, r2 in consulta("SELECT cep, bairro, regiao1, regiao2 FROM clientes"):
+    for cep, r1, r2 in consulta("SELECT cep, regiao1, regiao2 FROM clientes"):
         achado = regras.regiao_por_cep(cep)
-        assert r1 == (achado["regiao"] if achado else None), (cep, r1)
-        assert r2 == ((" ".join(bairro.split()) or None) if bairro else None)
+        assert (r1, r2) == ((achado["regiao1"], achado["regiao2"]) if achado else (None, None)), (cep, r1, r2)
         com_regiao += r1 is not None
-    assert com_regiao > 1000 and not any(r.startswith("Zona ") for (r,) in consulta(
-        "SELECT DISTINCT regiao1 FROM clientes WHERE regiao1 IS NOT NULL"))
+    distintos1 = {r for (r,) in consulta("SELECT DISTINCT regiao1 FROM clientes WHERE regiao1 IS NOT NULL")}
+    distintos2 = {r for (r,) in consulta("SELECT DISTINCT regiao2 FROM clientes WHERE regiao2 IS NOT NULL")}
+    assert com_regiao > 1000 and distintos1 <= set(regras.REGIOES1_CEP) and distintos2 <= set(regras.REGIOES2_CEP)
+    print("REGIÃO 1 distintas:", len(distintos1), "REGIÃO 2 distintas:", len(distintos2))
 
     # reimportação idêntica: nada novo, nada duplicado
     antes = [consulta(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ("clientes", "contratos", "contrato_valores")]

@@ -126,19 +126,21 @@ _TEM_CONTRATO = "EXISTS (SELECT 1 FROM contratos ct WHERE ct.cliente_id = c.id)"
 def list_perfil_opcoes(db) -> dict:
     """Opções de cada campo de perfil para os filtros e sugestões da ficha.
 
-    Região 1: a lista completa da tabela oficial de regiões por CEP (a mesma classificação do cadastro), mais
-    algum valor digitado à mão que não esteja na tabela. Valores antigos gravados automaticamente (as zonas
-    genéricas da regra anterior) não aparecem. Demais campos: os valores existentes no cadastro."""
+    Região 1 (Zona, 46 valores) e Região 2 (subdivisão, 81 valores): o catálogo completo da tabela oficial de
+    regiões por CEP (a mesma classificação gravada no cadastro), mais algum valor digitado à mão que não esteja no
+    catálogo do campo. Valores gravados automaticamente por regras anteriores (ex.: o bairro na Região 2) não
+    aparecem. Demais campos: os valores existentes no cadastro."""
     opcoes = {}
     for campo in FILTROS_PERFIL:
-        extra = "AND perfil_manual ? 'regiao1'" if campo == "regiao1" else ""
+        extra = f"AND perfil_manual ? '{campo}'" if campo in perfil.REGIOES else ""
         rows = db.execute(
             f"SELECT MIN({campo}) FROM clientes WHERE {campo} IS NOT NULL AND {campo} <> '' {extra} "
             f"GROUP BY lower({campo}) ORDER BY unaccent(lower(MIN({campo}))) COLLATE \"C\"").fetchall()
         opcoes[campo] = [r[0] for r in rows]
-    oficiais = perfil.regioes_ordenadas()
-    conhecidas = {r.lower() for r in oficiais}
-    opcoes["regiao1"] = oficiais + [r for r in opcoes["regiao1"] if r.lower() not in conhecidas]
+    for campo in perfil.REGIOES:
+        oficiais = perfil.regioes_ordenadas(campo)
+        conhecidas = {r.lower() for r in oficiais}
+        opcoes[campo] = oficiais + [r for r in opcoes[campo] if r.lower() not in conhecidas]
     return opcoes
 
 

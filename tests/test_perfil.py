@@ -1,4 +1,6 @@
 """Perfil comercial: identificação automática pelos padrões de nome (exemplos reais fornecidos)."""
+import re
+
 import pytest
 
 from clientes import perfil
@@ -133,36 +135,57 @@ def test_contabilidade_fora_do_padrao_vai_para_inconsistencias():
 
 # --------------------------------------------------------------------------- regiões (tabela oficial por CEP)
 
-@pytest.mark.parametrize("cep,bairro,r1,r2", [   # Região 1 = REGIAO_DA_PLANILHA pelo CEP; Região 2 = o campo Bairro
-    ("03726-000", "Cangaíba", "Zn Leste 8", "Cangaíba"),
-    ("01001000", "Sé", "Centro 1", "Sé"),
-    ("07171-010", "Cidade Jardim Cumbica", "Guarulhos – SP", "Cidade Jardim Cumbica"),   # município: nome exato
-    ("08200-100", "Itaquera", "Zn Leste 12", "Itaquera"),       # linha da tabela escrita como faixa (08200 a 08299)
-    ("08299999", None, "Zn Leste 12", None),
-    ("97650-000", "Centro", None, "Centro"),                      # fora da tabela: Região 1 não é inventada
-    (None, "Penha", None, "Penha"),                               # sem CEP: nada de zona genérica pelo bairro
-    ("0372", "Penha", None, "Penha"),                             # CEP incompleto
-    ("03634-000", "Penha (Zona Leste)", perfil.regiao_por_cep("03634000")["regiao"], "Penha (Zona Leste)"),
+@pytest.mark.parametrize("cep,bairro,r1,r2", [   # Região 1 = Zona; Região 2 = subdivisão (terceira coluna), pelo CEP
+    ("03726-000", "Cangaíba", "Zona Leste", "Zn Leste 8"),
+    ("01001000", "Sé", "Centro", "Centro 1"),
+    ("07171-010", "Cidade Jardim Cumbica", "Guarulhos – SP", "Guarulhos – SP"),   # município: nome exato nas duas
+    ("06400-000", "Centro", "Barueri – SP", "Barueri – SP"),
+    ("03000-000", "Brás", "Zona Leste", "Zn Leste 1"),
+    ("08200-100", "Itaquera", "Zona Leste", "Zn Leste 12"),     # linha da tabela escrita como faixa (08200 a 08299)
+    ("08299999", None, "Zona Leste", "Zn Leste 12"),
+    ("02000-000", None, "Zona Norte", "Zn Norte 1"),
+    ("97650-000", "Centro", None, None),                          # fora da tabela: nada é inventado
+    (None, "Penha", None, None),                                  # sem CEP: o bairro não vira região
+    ("0372", "Penha", None, None),                                # CEP incompleto
 ])
-def test_regiao1_pela_tabela_de_cep(cep, bairro, r1, r2):
+def test_regioes_pela_tabela_de_cep(cep, bairro, r1, r2):
     v, d = ident("X * MERCADO X", cep=cep, bairro=bairro, cidade="São Paulo")
     assert (v["regiao1"], v["regiao2"]) == (r1, r2) and not d
 
 
-def test_tabela_de_cep_oficial():
-    """81 classificações, nomes exatamente como na tabela (não viram nomes genéricos de Zona)."""
+def test_catalogos_oficiais_de_regiao():
+    """Região 1 = coluna Zona (46 valores); Região 2 = terceira coluna (81 subdivisões). Não se misturam."""
     assert len(perfil.REGIOES_CEP) == 81 and perfil.regioes_cep.TOTAL_PREFIXOS == 8479
-    for nome in ("Centro 1", "Centro 6", "Zn Leste 1", "Zn Leste 12", "Zn Norte 6", "Zn Oeste 8", "Zn Sul 8",
-                 "Guarulhos – SP", "Osasco – SP", "Campinas", "Arujá – SP", "Barueri – SP", "Santo André – SP",
-                 "Louveira - SP"):
-        assert nome in perfil.REGIOES_CEP
-    assert not any(r.startswith("Zona ") for r in perfil.REGIOES_CEP)
+    r1, r2 = perfil.regioes_ordenadas("regiao1"), perfil.regioes_ordenadas("regiao2")
+    assert len(r1) == 46 and len(r2) == 81 and set(r2) == set(perfil.REGIOES_CEP)
+    assert r1[:5] == ["Centro", "Zona Leste", "Zona Norte", "Zona Oeste", "Zona Sul"]
+    assert r2[:7] == ["Centro 1", "Centro 2", "Centro 3", "Centro 4", "Centro 5", "Centro 6", "Zn Leste 1"]
+    for nome in ("Guarulhos – SP", "Barueri – SP", "Osasco – SP", "Campinas", "Arujá – SP", "Louveira - SP"):
+        assert nome in r1 and nome in r2                         # municípios: mesmo nome nas duas colunas
+    assert not any(re.match(r"(Centro|Zn) \d", r) for r in r1)  # subdivisões nunca na Região 1
+    assert not {"Centro", "Zona Leste", "Zona Norte", "Zona Oeste", "Zona Sul"} & set(r2)
+    # cada subdivisão pertence a uma única Região 1 (a Zona sem o número)
+    assert perfil.zona_da_subdivisao("Zn Leste 12") == "Zona Leste" and perfil.zona_da_subdivisao("Centro 6") == "Centro"
+    assert perfil.zona_da_subdivisao("Zn Sul 8") == "Zona Sul" and perfil.zona_da_subdivisao("Santos") == "Santos"
     achado = perfil.regiao_por_cep("01001-000")
-    assert achado == {"prefixo": "01001", "regiao": "Centro 1",
-                      "bairros_atendidos": "CENTRO – Sé / Santa Efigênia /República / Centro"}
-    resumo = {r["regiao"]: r for r in perfil.resumo_tabela_cep()}
+    assert achado == {"prefixo": "01001", "regiao1": "Centro", "regiao2": "Centro 1",
+                      "bairros_atendidos": "CENTRO – Sé / Santa Efigênia /República / Centro",
+                      "bairro_reduzido": "CENTRO"}
+    assert perfil.regiao_por_cep("13293078")["bairro_reduzido"] == "LOUVEIRA"
+    assert perfil.regiao_por_cep("08490510")["bairro_reduzido"] == "GUAIANAZES"
+    resumo = {r["regiao2"]: r for r in perfil.resumo_tabela_cep()}
     assert len(resumo) == 81 and resumo["Guarulhos – SP"]["prefixos"] == 400
+    assert resumo["Zn Leste 1"]["regiao1"] == "Zona Leste" and resumo["Zn Leste 1"]["bairros_reduzidos"] == ["BRÁS"]
     assert sum(r["prefixos"] for r in resumo.values()) == 8479
+
+
+def test_zona_confere_com_a_planilha_original():
+    """Pares (Região, REGIAO) da planilha original de contratos: a Zona é a subdivisão sem o número."""
+    pares = [("Guarulhos – SP", "Guarulhos – SP"), ("Zona Leste", "Zn Leste 11"), ("Zona Leste", "Zn Leste 10"),
+             ("Mauá – SP", "Mauá – SP"), ("Centro", "Centro 4"), ("Zona Norte", "Zn Norte 6"),
+             ("Zona Oeste", "Zn Oeste 7"), ("Zona Sul", "Zn Sul 8"), ("Louveira - SP", "Louveira - SP")]
+    for zona, sub in pares:
+        assert perfil.zona_da_subdivisao(sub) == zona
 
 
 def test_tabela_gerada_confere_com_o_csv():
@@ -176,8 +199,9 @@ def test_tabela_gerada_confere_com_o_csv():
     tabela = ger.ler(ger.PADRAO)
     assert (raiz / "clientes" / "regioes_cep.py").read_text(encoding="utf-8") == ger.gerar(tabela)
     for prefixo, (regiao, bairros) in list(tabela.items())[::97]:
-        assert perfil.regiao_por_cep(f"{prefixo:05d}000") == {"prefixo": f"{prefixo:05d}", "regiao": regiao,
-                                                              "bairros_atendidos": bairros}
+        achado = perfil.regiao_por_cep(f"{prefixo:05d}000")
+        assert (achado["regiao2"], achado["bairros_atendidos"]) == (regiao, bairros)
+        assert achado["regiao1"] == perfil.zona_da_subdivisao(regiao)
 
 
 def test_prefixo_cep():
@@ -202,18 +226,41 @@ def test_manual_preservado_ate_a_planilha_mudar():
     assert v["tipo_cadastro"] == "Ex-cliente" and m == {"regiao1"}
     # Região 1 manual: a troca da regra antiga (sem prefixo registrado) pela tabela de CEP não apaga o manual
     v, m = perfil.mesclar(atual, {**auto, "regiao1": "Zona Sul"}, manuais,
-                          {"tipo_cadastro": "Cliente", "regiao1": "Zn Leste 8", "regiao1_cep": "03726"})
+                          {"tipo_cadastro": "Cliente", "regiao1": "Zona Leste", "regioes_cep": "03726"})
     assert v["regiao1"] == "Zona Leste" and "regiao1" in m
     # mesmo CEP de antes: o manual fica
-    antigo = {**auto, "regiao1": "Zn Leste 8", "regiao1_cep": "03726"}
-    v, m = perfil.mesclar(atual, antigo, manuais, {"tipo_cadastro": "Cliente", "regiao1": "Zn Leste 8", "regiao1_cep": "03726"})
+    antigo = {**auto, "regiao1": "Zona Leste", "regioes_cep": "03726"}
+    v, m = perfil.mesclar(atual, antigo, manuais, {"tipo_cadastro": "Cliente", "regiao1": "Zona Leste", "regioes_cep": "03726"})
     assert v["regiao1"] == "Zona Leste" and "regiao1" in m
     # CEP novo sem correspondência: o manual fica
-    v, m = perfil.mesclar(atual, antigo, manuais, {"tipo_cadastro": "Cliente", "regiao1": None, "regiao1_cep": None})
+    v, m = perfil.mesclar(atual, antigo, manuais, {"tipo_cadastro": "Cliente", "regiao1": None, "regioes_cep": None})
     assert v["regiao1"] == "Zona Leste" and "regiao1" in m
     # CEP mudou para outro prefixo da tabela: informação nova e suficiente substitui
-    v, m = perfil.mesclar(atual, antigo, manuais, {"tipo_cadastro": "Cliente", "regiao1": "Centro 1", "regiao1_cep": "01001"})
-    assert v["regiao1"] == "Centro 1" and "regiao1" not in m
+    v, m = perfil.mesclar(atual, antigo, manuais, {"tipo_cadastro": "Cliente", "regiao1": "Centro", "regioes_cep": "01001"})
+    assert v["regiao1"] == "Centro" and "regiao1" not in m
+
+
+def test_regiao_sem_correspondencia_preserva_valor_valido():
+    """Cliente ainda não classificado pela tabela de CEP e com CEP fora dela: mantém a região atual se ela for do
+    catálogo oficial do campo; valor que não é do catálogo (ex.: o bairro gravado na Região 2) é retirado."""
+    atual = {"tipo_cadastro": "Cliente", "regiao1": "Zona Leste", "regiao2": "Jardim Albertina"}
+    novo = {"tipo_cadastro": "Cliente", "regiao1": None, "regiao2": None, "regioes_cep": None}
+    v, _ = perfil.mesclar(atual, {"regiao1": "Zona Leste"}, set(), novo)
+    assert (v["regiao1"], v["regiao2"]) == ("Zona Leste", None)
+    v, _ = perfil.mesclar({**atual, "regiao2": "Zn Leste 3"}, {}, set(), novo)
+    assert v["regiao2"] == "Zn Leste 3"
+    v, _ = perfil.mesclar({**atual, "regiao1": "Zn Leste 3"}, {}, set(), novo)    # subdivisão não vale na Região 1
+    assert v["regiao1"] is None
+    # já classificado pela tabela e o CEP saiu dela: fica vazio (não sobra região de um CEP antigo)
+    v, _ = perfil.mesclar(atual, {"regiao1": "Zona Leste", "regioes_cep": "03726"}, set(), novo)
+    assert v["regiao1"] is None
+    # com correspondência: corrige
+    v, _ = perfil.mesclar(atual, {}, set(), {**novo, "regiao1": "Centro", "regiao2": "Centro 1", "regioes_cep": "01001"})
+    assert (v["regiao1"], v["regiao2"]) == ("Centro", "Centro 1")
+
+
+def test_manual_preservado_contrato():
+    atual = {"tipo_cadastro": "Revenda"}
     # contrato novo (tipo "Cliente", deduzido) nunca substitui um tipo manual
     v, _ = perfil.mesclar(atual, {"tipo_cadastro": None}, {"tipo_cadastro"}, {"tipo_cadastro": "Cliente"})
     assert v["tipo_cadastro"] == "Revenda"

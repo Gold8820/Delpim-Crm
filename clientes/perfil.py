@@ -3,9 +3,11 @@
 Campos (colunas da tabela clientes):
   tipo_cadastro        Ex-cliente ((INATIVO)), Revenda, Fornecedor, Contabilidade (explícitos no nome) ou Cliente
   escritorio_contabil  escritório de contabilidade VINCULADO ao cliente (não é a categoria do cliente)
-  regiao1              classificação regional da tabela oficial por CEP (REGIAO_DA_PLANILHA: Centro 1, Zn Leste 3,
-                       Guarulhos – SP...), pelos 5 primeiros dígitos do CEP. Sem correspondência fica vazia.
-  regiao2              o campo Bairro do cadastro, como está (nunca recebe o valor da Região 1)
+  regiao1              coluna Zona da planilha de regiões (Centro, Zona Leste, Zona Norte, Zona Oeste, Zona Sul ou o
+                       município, ex. Guarulhos – SP): 46 valores, pelo CEP.
+  regiao2              terceira coluna da planilha (subdivisão: Centro 1, Zn Leste 3... ou o município): 81 valores,
+                       pelo CEP. As duas vêm da tabela oficial por prefixo de 5 dígitos do CEP; sem correspondência
+                       ficam vazias (nunca inventadas). Bairros atendidos e bairro reduzido são informação da tabela.
 A situação contratual (Contratado / Cliente sem contrato) não é guardada: vem sempre dos contratos relacionados.
 Expressões como "CONTABILIDADE NÃO UTILIZA" e "SOLICITAR CONTATO" são reconhecidas só para não virarem nome de
 escritório. O ramo de atividade é o campo `segmento` do cadastro (coluna Ramo Atividade da planilha).
@@ -124,13 +126,38 @@ REGIOES_CEP = regioes_cep.REGIOES
 _INICIOS = [f[0] for f in regioes_cep.FAIXAS]
 
 
-def regioes_ordenadas() -> list[str]:
-    """As regiões da tabela: primeiro as da capital (Centro 1…6, Zn Leste 1…12, Zn Norte, Zn Oeste, Zn Sul, em ordem
-    numérica), depois os municípios em ordem alfabética."""
-    def chave(nome):
-        capital = 0 if re.match(r"(CENTRO|ZN) ", norm(nome)) else 1
-        return [capital] + [(0, int(p), "") if p.isdigit() else (1, 0, norm(p)) for p in re.split(r"(\d+)", nome) if p]
-    return sorted(REGIOES_CEP, key=chave)
+# Região 1 = coluna Zona da planilha original. Na planilha, a Zona é sempre a subdivisão (terceira coluna) sem o
+# número: "Zn Leste 7" → "Zona Leste", "Centro 3" → "Centro"; nos municípios as duas colunas trazem o mesmo nome.
+# (Conferido nas 479 linhas da planilha de contratos com as duas colunas: nenhuma divergência.) Dá os 46 valores.
+_ZONA_DA_SUBDIVISAO = {"CENTRO": "Centro", "ZN LESTE": "Zona Leste", "ZN NORTE": "Zona Norte",
+                       "ZN OESTE": "Zona Oeste", "ZN SUL": "Zona Sul"}
+
+
+def zona_da_subdivisao(subdivisao: str) -> str:
+    """Região 1 (Zona) correspondente a uma subdivisão da tabela (Região 2)."""
+    base = re.sub(r"\s*\d+$", "", subdivisao).strip()
+    return _ZONA_DA_SUBDIVISAO.get(norm(base), subdivisao)
+
+
+REGIOES2_CEP = tuple(REGIOES_CEP)
+REGIOES1_CEP = tuple(dict.fromkeys(zona_da_subdivisao(r) for r in REGIOES_CEP))
+
+
+def _ordem(nome):
+    capital = 0 if re.match(r"(CENTRO|ZN|ZONA)\b", norm(nome)) else 1
+    return [capital] + [(0, int(p), "") if p.isdigit() else (1, 0, norm(p)) for p in re.split(r"(\d+)", nome) if p]
+
+
+def regioes_ordenadas(campo: str = "regiao2") -> list[str]:
+    """Catálogo oficial do campo, na ordem das telas: primeiro a capital (Centro, Zona Leste... / Centro 1…6,
+    Zn Leste 1…12... em ordem numérica), depois os municípios em ordem alfabética."""
+    return sorted(REGIOES1_CEP if campo == "regiao1" else REGIOES2_CEP, key=_ordem)
+
+
+def bairro_reduzido(bairros_atendidos: str) -> str:
+    """Nome curto do bairro: o início de "Bairros atendidos" ("CENTRO – Sé / ..." → "CENTRO"), sem o " - SP"."""
+    curto = re.split(r"\s+–\s+", bairros_atendidos or "", maxsplit=1)[0]
+    return re.sub(r"\s+-\s+SP$", "", curto).strip()
 
 
 def prefixo_cep(cep) -> str | None:
@@ -140,7 +167,8 @@ def prefixo_cep(cep) -> str | None:
 
 
 def regiao_por_cep(cep) -> dict | None:
-    """{"prefixo", "regiao", "bairros_atendidos"} da tabela oficial, ou None sem CEP válido / sem correspondência."""
+    """{"prefixo", "regiao1", "regiao2", "bairros_atendidos", "bairro_reduzido"} da tabela oficial, ou None sem CEP
+    válido / sem correspondência."""
     prefixo = prefixo_cep(cep)
     if prefixo is None:
         return None
@@ -151,27 +179,36 @@ def regiao_por_cep(cep) -> dict | None:
     ini, fim, r, b = regioes_cep.FAIXAS[k]
     if not ini <= n <= fim:
         return None
-    return {"prefixo": prefixo, "regiao": regioes_cep.REGIOES[r], "bairros_atendidos": regioes_cep.BAIRROS[b]}
+    sub, bairros = regioes_cep.REGIOES[r], regioes_cep.BAIRROS[b]
+    return {"prefixo": prefixo, "regiao1": zona_da_subdivisao(sub), "regiao2": sub, "bairros_atendidos": bairros,
+            "bairro_reduzido": bairro_reduzido(bairros)}
 
 
 def resumo_tabela_cep() -> list[dict]:
-    """Regiões da tabela com a quantidade de prefixos e os bairros atendidos (para Configurações)."""
+    """Subdivisões da tabela (Região 2) com a Região 1, a quantidade de prefixos e os bairros (para Configurações)."""
     por_regiao: dict[str, dict] = {}
     for ini, fim, r, b in regioes_cep.FAIXAS:
-        item = por_regiao.setdefault(regioes_cep.REGIOES[r], {"regiao": regioes_cep.REGIOES[r], "prefixos": 0,
-                                                             "bairros_atendidos": []})
+        sub = regioes_cep.REGIOES[r]
+        item = por_regiao.setdefault(sub, {"regiao1": zona_da_subdivisao(sub), "regiao2": sub, "prefixos": 0,
+                                           "bairros_atendidos": [], "bairros_reduzidos": []})
         item["prefixos"] += fim - ini + 1
         if regioes_cep.BAIRROS[b] not in item["bairros_atendidos"]:
             item["bairros_atendidos"].append(regioes_cep.BAIRROS[b])
-    return sorted(por_regiao.values(), key=lambda x: x["regiao"])
+            curto = bairro_reduzido(regioes_cep.BAIRROS[b])
+            if curto and curto not in item["bairros_reduzidos"]:
+                item["bairros_reduzidos"].append(curto)
+    return sorted(por_regiao.values(), key=lambda x: (_ordem(x["regiao1"]), _ordem(x["regiao2"])))
 
 
-def identificar_regiao(cep, bairro) -> tuple[str | None, str | None, str | None]:
-    """(região 1, região 2, prefixo do CEP usado). Região 1 = classificação da tabela oficial pelo CEP (vazia sem
-    correspondência: nunca é inventada nem trocada por uma zona genérica). Região 2 = o bairro do cadastro."""
-    regiao2 = re.sub(r"\s+", " ", str(bairro or "")).strip()[:MAX_LEN] or None
+def identificar_regiao(cep) -> tuple[str | None, str | None, str | None]:
+    """(região 1, região 2, prefixo do CEP usado), as duas da tabela oficial pelo CEP. Sem correspondência segura
+    (sem CEP válido ou prefixo fora da tabela) as duas ficam vazias: nunca inventadas nem copiadas de outro campo."""
     achado = regiao_por_cep(cep)
-    return (achado["regiao"], regiao2, achado["prefixo"]) if achado else (None, regiao2, None)
+    return (achado["regiao1"], achado["regiao2"], achado["prefixo"]) if achado else (None, None, None)
+
+
+REGIOES = ("regiao1", "regiao2")
+CHAVE_CEP = "regioes_cep"      # prefixo do CEP usado na última classificação de Região 1 e 2 (em perfil_auto)
 
 
 # --------------------------------------------------------------------------- identificação
@@ -238,7 +275,7 @@ def identificar(razao, fantasia, *, cep=None, bairro=None, cidade=None, ramo=Non
             if soltas:
                 duvidas.append(("escritorio_contabil", f"menção a contabilidade fora do padrão (“{soltas[0]}”)."))
 
-    regiao1, regiao2, _ = identificar_regiao(cep, bairro)
+    regiao1, regiao2, _ = identificar_regiao(cep)
 
     valores = {"tipo_cadastro": tipo, "escritorio_contabil": escritorio, "regiao1": regiao1, "regiao2": regiao2}
     return valores, duvidas
@@ -258,16 +295,23 @@ def _json(value, padrao):
 def mesclar(atual: dict, auto_antigo: dict, manuais: set, novo_auto: dict) -> tuple[dict, set]:
     """Valor final de cada campo, respeitando as edições manuais. Retorna (valores, manuais).
 
-    Região 1 editada à mão só é substituída quando o CEP do cliente muda para outro prefixo que tem correspondência
-    na tabela (`regiao1_cep` em perfil_auto guarda o prefixo usado). A troca da regra antiga (zona pelo bairro) pela
-    tabela de CEP não apaga uma Região 1 manual."""
+    Região 1 / Região 2 editadas à mão só são substituídas quando o CEP do cliente muda para outro prefixo que tem
+    correspondência na tabela (`regioes_cep` em perfil_auto guarda o prefixo usado). A troca de regra não apaga um
+    valor manual. Cliente ainda não classificado pela tabela de CEP e sem correspondência nela mantém o valor atual
+    quando ele é do catálogo oficial do campo (correção só com correspondência segura)."""
     valores, manuais = {}, set(manuais)
+    legado = CHAVE_CEP not in auto_antigo
     for campo in CAMPOS:
         novo = novo_auto.get(campo)
+        if campo in REGIOES and campo not in manuais and novo is None and legado:
+            atual_v = str(atual.get(campo) or "").lower()
+            catalogo = {r.lower() for r in (REGIOES1_CEP if campo == "regiao1" else REGIOES2_CEP)}
+            valores[campo] = atual.get(campo) if atual_v in catalogo else None
+            continue
         if campo in manuais:
-            if campo == "regiao1":
-                cep_antigo = auto_antigo.get("regiao1_cep")
-                mudou = novo is not None and cep_antigo is not None and novo_auto.get("regiao1_cep") != cep_antigo
+            if campo in REGIOES:
+                cep_antigo = auto_antigo.get(CHAVE_CEP)
+                mudou = novo is not None and cep_antigo is not None and novo_auto.get(CHAVE_CEP) != cep_antigo
             else:
                 mudou = novo is not None and novo != auto_antigo.get(campo)
             if mudou and not (campo == "tipo_cadastro" and novo in _TIPOS_FRACOS):
@@ -298,7 +342,7 @@ def reclassificar(db, ids: list[int] | None = None) -> dict:
     for r in rows:
         novo_auto, dv = identificar(r["razao_social"], r["nome_fantasia"], cep=r["cep"], bairro=r["bairro"],
                                     cidade=r["cidade"], ramo=r["segmento"], tem_contrato=bool(r["tem_contrato"]))
-        novo_auto["regiao1_cep"] = prefixo_cep(r["cep"]) if novo_auto["regiao1"] else None
+        novo_auto[CHAVE_CEP] = prefixo_cep(r["cep"]) if novo_auto["regiao1"] else None
         auto_antigo = _json(r["perfil_auto"], {})
         manuais = set(_json(r["perfil_manual"], []))
         atual = {k: r[k] for k in CAMPOS}
@@ -326,8 +370,9 @@ def reclassificar(db, ids: list[int] | None = None) -> dict:
 
 # --------------------------------------------------------------------------- diagnóstico
 
-# Classificação gravada ausente ou anterior à regra atual da Região 1 (tabela de CEP): precisa reclassificar.
-DESATUALIZADO = "(c.perfil_auto = '{}'::jsonb OR NOT (c.perfil_auto ? 'regiao1_cep'))"
+# Classificação gravada ausente ou anterior à regra atual (Região 1 = Zona e Região 2 = subdivisão, pela tabela de
+# CEP): precisa reclassificar.
+DESATUALIZADO = f"(c.perfil_auto = '{{}}'::jsonb OR NOT (c.perfil_auto ? '{CHAVE_CEP}'))"
 
 # "Pendente de identificação": campo que a classificação automática não conseguiu preencher.
 PENDENCIAS = {
@@ -338,7 +383,7 @@ PENDENCIAS = {
     "regiao2": "c.regiao2 IS NULL",
 }
 ROTULOS_PENDENCIA = {"tipo_cadastro": "Tipo de cliente", "contabilidade": "Contabilidade",
-                     "regiao1": "Região 1 (CEP)", "regiao2": "Região 2 (bairro)"}
+                     "regiao1": "Região 1 (CEP)", "regiao2": "Região 2 (CEP)"}
 
 
 def diagnostico(db) -> dict:
@@ -381,6 +426,7 @@ def _diagnostico_cep(db) -> dict:
     ordenados = sorted(fora.values(), key=lambda x: (-x["clientes"], x["prefixo"]))
     return {"sem_cep": sem_cep, "fora_da_tabela": sum(x["clientes"] for x in ordenados),
             "prefixos_fora": ordenados[:15], "regioes_na_tabela": len(REGIOES_CEP),
+            "regioes1_na_tabela": len(REGIOES1_CEP),
             "prefixos_na_tabela": regioes_cep.TOTAL_PREFIXOS}
 
 

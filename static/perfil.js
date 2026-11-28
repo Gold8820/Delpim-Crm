@@ -38,15 +38,13 @@
     const aviso = $("#perfil-aviso"), nunca = meta().nunca_classificados || 0;
     aviso.hidden = !nunca;
     aviso.innerHTML = nunca ? `<span><b>${nunca.toLocaleString("pt-BR")}</b> cliente(s) ainda não passaram pela classificação
-      automática atual (tipo, contabilidade e Região 1 pela tabela de CEP). Isso acontece sozinho a cada importação.</span>
+      automática atual (tipo, contabilidade, Região 1 e Região 2 pela tabela de CEP). Isso acontece sozinho a cada importação.</span>
       <button type="button" class="btn btn-sm btn-primary" id="pf-classificar">Classificar agora</button>` : "";
     // listas de sugestões da ficha
     const dl = (id, campo) => { $(id).innerHTML = (meta().opcoes[campo] || []).map((v) => `<option value="${esc(v)}">`).join(""); };
     dl("#dl-pf-escritorio", "escritorio_contabil");
-    dl("#dl-pf-regiao2", "regiao2"); dl("#dl-vendedores", "vendedor");
-    // Região 1: os nomes da tabela oficial de CEP (exatamente como estão) e valores já usados no cadastro
-    const r1 = meta().opcoes.regiao1 || [];
-    $("#dl-pf-regiao1").innerHTML = r1.map((v) => `<option value="${esc(v)}">`).join("");
+    // Região 1 (Zona) e Região 2 (subdivisão): os mesmos catálogos dos filtros (tabela oficial de CEP + manuais)
+    dl("#dl-pf-regiao1", "regiao1"); dl("#dl-pf-regiao2", "regiao2"); dl("#dl-vendedores", "vendedor");
     $("#pf-tipo_cadastro").innerHTML = opt("", "— Sem classificação") + meta().tipos.map((t) => opt(t, t)).join("");
   }
 
@@ -109,21 +107,26 @@
     dicas();
   }
 
-  /* Classificação da tabela oficial para o CEP do formulário (informação complementar da Região 1). */
+  /* Classificação da tabela oficial para o CEP do formulário: Região 1, Região 2, bairro reduzido e bairros atendidos. */
   function mostrarCep(achado, cep) {
     const box = $("#pf-regiao-cep");
     if (!box) return;
     const digitos = String(cep || "").replace(/\D/g, "");
     if (achado) {
       const mudou = digitos !== String(ficha.cep || "").replace(/\D/g, "");
-      const manual = ficha.manual.includes("regiao1") || $("#pf-regiao1").value.trim() !== ficha.original.regiao1;
-      box.innerHTML = `<b>Tabela de CEP (${esc(achado.prefixo)}):</b> ${esc(achado.regiao)}
-        <span class="muted">· Bairros atendidos: ${esc(achado.bairros_atendidos)}</span>
-        ${mudou && !manual && achado.regiao !== $("#pf-regiao1").value.trim() ? `<br><span class="dica manual">ao salvar, a Região 1 passa a ser ${esc(achado.regiao)}</span>` : ""}`;
+      const avisos = ["regiao1", "regiao2"].filter((k) => {
+        const el = $(`#pf-${k}`);
+        const manual = ficha.manual.includes(k) || el.value.trim() !== ficha.original[k];
+        return mudou && !manual && achado[k] !== el.value.trim();
+      }).map((k) => `a ${k === "regiao1" ? "Região 1" : "Região 2"} passa a ser ${esc(achado[k])}`);
+      box.innerHTML = `<b>Tabela de CEP (${esc(achado.prefixo)}):</b> Região 1 <b>${esc(achado.regiao1)}</b> · Região 2 <b>${esc(achado.regiao2)}</b>
+        · Bairro reduzido <b>${esc(achado.bairro_reduzido || "—")}</b>
+        <br><span class="muted">Bairros atendidos: ${esc(achado.bairros_atendidos)}</span>
+        ${avisos.length ? `<br><span class="dica manual">ao salvar, ${avisos.join(" e ")}</span>` : ""}`;
     } else if (digitos.length === 8) {
-      box.innerHTML = `<span class="muted">CEP ${esc(digitos.slice(0, 5))} sem correspondência na tabela de regiões: a Região 1 não é preenchida automaticamente.</span>`;
+      box.innerHTML = `<span class="muted">CEP ${esc(digitos.slice(0, 5))} sem correspondência na tabela de regiões: Região 1 e Região 2 não são preenchidas automaticamente.</span>`;
     } else {
-      box.innerHTML = `<span class="muted">Região 1 vem da tabela oficial de regiões pelo CEP.</span>`;
+      box.innerHTML = `<span class="muted">Região 1 e Região 2 vêm da tabela oficial de regiões pelo CEP.</span>`;
     }
   }
 
@@ -171,7 +174,7 @@
         <b>${n(d.situacao_contratual["Cliente sem contrato"])}</b> sem contrato. Contabilidade: ${n(d.contabilidade.escritorio)} com escritório.
         ${d.nunca_classificados ? `<b>${n(d.nunca_classificados)} ainda não classificado(s).</b>` : ""}</p>
       <div class="pills">${tipos}</div>
-      ${d.regiao1_cep ? `<p class="muted">Região 1 sem preenchimento: <b>${n(d.regiao1_cep.sem_cep)}</b> sem CEP válido e
+      ${d.regiao1_cep ? `<p class="muted">Região 1 e Região 2 sem preenchimento:<b>${n(d.regiao1_cep.sem_cep)}</b> sem CEP válido e
         <b>${n(d.regiao1_cep.fora_da_tabela)}</b> com CEP fora da tabela de regiões.</p>
         ${d.regiao1_cep.prefixos_fora.length ? `<details><summary>CEPs mais frequentes fora da tabela</summary>
         <ul class="bairros-sem">${d.regiao1_cep.prefixos_fora.map((b) => `<li>${esc(b.prefixo)} — ${esc(b.cidade || "—")} <span class="muted">(${n(b.clientes)})</span></li>`).join("")}</ul></details>` : ""}` : ""}
@@ -218,19 +221,22 @@
       const r = await api("/api/configuracoes/regioes");
       const diag = await api("/api/perfil/diagnostico");
       const n = (v) => (v || 0).toLocaleString("pt-BR");
-      const linhas = r.regioes.map((g) => `<tr><td>${esc(g.regiao)}</td><td class="num">${n(g.prefixos)}</td>
-        <td class="num">${g.clientes ? `<button type="button" class="link" data-ver-regiao="${esc(g.regiao)}">${n(g.clientes)}</button>` : "0"}</td>
+      const ver = (campo, valor, q) => q ? `<button type="button" class="link" data-ver-regiao="${esc(valor)}" data-ver-campo="${campo}">${n(q)}</button>` : "0";
+      const linhas = r.regioes.map((g, i) => `<tr><td>${i && r.regioes[i - 1].regiao1 === g.regiao1 ? "" : `${esc(g.regiao1)} <span class="muted">(${ver("regiao1", g.regiao1, g.clientes_regiao1)})</span>`}</td>
+        <td>${esc(g.regiao2)}</td><td class="num">${n(g.prefixos)}</td>
+        <td class="num">${ver("regiao2", g.regiao2, g.clientes)}</td>
+        <td>${g.bairros_reduzidos.map(esc).join(", ")}</td>
         <td class="muted">${g.bairros_atendidos.map(esc).join("<br>")}</td></tr>`).join("");
       box.innerHTML = `<h3 class="diag-titulo">Diagnóstico da identificação</h3><div id="diag-atual">${diagnosticoHtml(diag)}</div>
         <div class="curva-actions"><button type="button" class="btn" id="regioes-reclassificar">Reclassificar carteira agora</button></div>
         <div id="regioes-resultado"></div>
         <h3 class="diag-titulo">Tabela oficial de regiões por CEP</h3>
-        <p class="muted">Fonte: <b>${esc(r.fonte)}</b> — ${n(r.regioes.length)} regiões, ${n(r.prefixos)} prefixos de CEP.
-          A <b>Região 1</b> é a região do prefixo (5 primeiros dígitos) do CEP do cliente; a <b>Região 2</b> é o bairro do cadastro.</p>
+        <p class="muted">Fonte: <b>${esc(r.fonte)}</b> — ${n(r.regioes1)} opções de Região 1 (Zona), ${n(r.regioes2)} de Região 2 (subdivisão),
+          ${n(r.prefixos)} prefixos de CEP. As duas regiões do cliente vêm do prefixo (5 primeiros dígitos) do CEP.</p>
         <label class="field cep-consulta"><span>Consultar um CEP</span><input id="regioes-cep" inputmode="numeric" maxlength="9" placeholder="00000-000"></label>
         <div id="regioes-cep-res" class="muted"></div>
-        <details class="tabela-cep"><summary>Ver as ${n(r.regioes.length)} regiões</summary>
-          <div class="tabela-cep-scroll"><table class="diag-tabela"><thead><tr><th>Região</th><th class="num">Prefixos</th><th class="num">Clientes</th><th>Bairros atendidos</th></tr></thead>
+        <details class="tabela-cep"><summary>Ver a tabela (${n(r.regioes1)} Região 1 · ${n(r.regioes2)} Região 2)</summary>
+          <div class="tabela-cep-scroll"><table class="diag-tabela"><thead><tr><th>Região 1 (clientes)</th><th>Região 2</th><th class="num">Prefixos</th><th class="num">Clientes</th><th>Bairro reduzido</th><th>Bairros atendidos</th></tr></thead>
           <tbody>${linhas}</tbody></table></div></details>`;
       $("#regioes-cep").addEventListener("input", async (e) => {
         const d = e.target.value.replace(/\D/g, "").slice(0, 8);
@@ -238,7 +244,7 @@
         const out = $("#regioes-cep-res");
         if (d.length !== 8) { out.textContent = ""; return; }
         const c = await api(`/api/regioes/cep?cep=${d}`);
-        out.innerHTML = c.encontrado ? `<b>${esc(c.regiao)}</b> · ${esc(c.bairros_atendidos)}` : "CEP sem correspondência na tabela.";
+        out.innerHTML = c.encontrado ? `Região 1 <b>${esc(c.regiao1)}</b> · Região 2 <b>${esc(c.regiao2)}</b> · ${esc(c.bairro_reduzido)}<br>${esc(c.bairros_atendidos)}` : "CEP sem correspondência na tabela.";
       });
       $("#regioes-reclassificar").onclick = () => executar("#regioes-reclassificar", () =>
         api("/api/perfil/reclassificar", { method: "POST", json: {} }));
@@ -296,7 +302,7 @@
       const g = e.target.closest("[data-ver-regiao]");
       if (g) {
         location.hash = "";
-        state.pf = { regiao1: g.dataset.verRegiao };
+        state.pf = { [g.dataset.verCampo || "regiao1"]: g.dataset.verRegiao };
         state.page = 1;
         $$("[data-pf]").forEach((s) => { s.value = state.pf[s.dataset.pf] || ""; });
         loadClients();

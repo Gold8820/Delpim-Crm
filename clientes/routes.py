@@ -49,7 +49,8 @@ def meta():
         "perfil": {"opcoes": repo.list_perfil_opcoes(db), "tipos": list(perfil.TIPOS),
                    "rotulos": perfil.ROTULOS,
                    "situacoes_contratuais": list(perfil.SITUACOES_CONTRATUAIS),
-                   "regioes_cep": perfil.regioes_ordenadas(),
+                   "regioes_cep": perfil.regioes_ordenadas("regiao2"),
+                   "regioes1_cep": perfil.regioes_ordenadas("regiao1"),
                    "pendencias": perfil.ROTULOS_PENDENCIA,
                    "nunca_classificados": db.execute(
                        f"SELECT COUNT(*) FROM clientes c WHERE {perfil.DESATUALIZADO}").fetchone()[0]},
@@ -208,17 +209,23 @@ def perfil_pendentes_csv():
 
 @bp.get("/api/configuracoes/regioes")
 def regioes_get():
-    """Tabela oficial de regiões por CEP (somente leitura) com quantos clientes estão em cada região."""
-    clientes = {r["regiao1"]: r["q"] for r in get_db().execute(
-        "SELECT regiao1, COUNT(*) AS q FROM clientes WHERE regiao1 IS NOT NULL GROUP BY regiao1").fetchall()}
-    regioes = [{**r, "clientes": clientes.get(r["regiao"], 0)} for r in perfil.resumo_tabela_cep()]
+    """Tabela oficial de regiões por CEP (somente leitura): cada subdivisão (Região 2) com a sua Região 1 (Zona) e
+    quantos clientes estão gravados em cada uma."""
+    db = get_db()
+    def contagem(campo):
+        return {(r[0] or "").lower(): r[1] for r in db.execute(
+            f"SELECT lower({campo}), COUNT(*) FROM clientes WHERE {campo} IS NOT NULL GROUP BY 1").fetchall()}
+    c1, c2 = contagem("regiao1"), contagem("regiao2")
+    regioes = [{**r, "clientes": c2.get(r["regiao2"].lower(), 0), "clientes_regiao1": c1.get(r["regiao1"].lower(), 0)}
+               for r in perfil.resumo_tabela_cep()]
     return jsonify({"fonte": "base_cep_regioes_bairros_atendidos.csv", "regioes": regioes,
+                    "regioes1": len(perfil.REGIOES1_CEP), "regioes2": len(perfil.REGIOES2_CEP),
                     "prefixos": perfil.regioes_cep.TOTAL_PREFIXOS})
 
 
 @bp.get("/api/regioes/cep")
 def regiao_cep():
-    """Classificação regional de um CEP (pelos 5 primeiros dígitos), para o formulário do cliente."""
+    """Região 1, Região 2, bairros atendidos e bairro reduzido de um CEP (pelos 5 primeiros dígitos)."""
     cep = str(request.args.get("cep", ""))[:20]
     achado = perfil.regiao_por_cep(cep)
     return jsonify({"cep_valido": perfil.prefixo_cep(cep) is not None, "encontrado": achado is not None,
