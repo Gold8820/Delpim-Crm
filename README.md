@@ -281,16 +281,17 @@ cliente ou pelo botão "Classificar agora" / "Reclassificar carteira agora" (`cl
 - **Ramo de atividade:** o único filtro de classificação por atividade (coluna Ramo Atividade da planilha). No
   cadastro é uma lista suspensa com os valores já cadastrados, com "Outro (digitar)…" para um ramo novo.
 - **Região 1 e Região 2:** as duas vêm da **tabela oficial por CEP** (`dados/base_cep_regioes_bairros_atendidos.csv`),
-  pelos 5 primeiros dígitos do CEP. **Região 2** = a subdivisão da tabela (coluna `REGIAO_DA_PLANILHA`, terceira coluna
-  da planilha original: 81 valores como Centro 1…6, Zn Leste 1…12, Zn Norte/Oeste/Sul com subdivisões e municípios
-  como "Guarulhos – SP"). **Região 1** = a coluna Zona da planilha original (46 valores: Centro, Zona Leste, Zona Norte,
-  Zona Oeste, Zona Sul e os municípios), que é a subdivisão sem o número. A ficha mostra também o bairro reduzido e os
-  bairros atendidos do CEP. CEP ausente ou sem correspondência → as duas vazias e pendentes (nunca inventadas).
+  pelos 5 primeiros dígitos do CEP. **Região 2** = a **lista oficial de Região 2** (coluna REGIAO enviada pelo usuário:
+  480 registros, 58 nomes únicos, em `perfil.REGIOES2_OFICIAIS`, exatamente como na lista: GUARULHOS, SÃO MATEUS,
+  BRÁS, CANGAÍBA...). É o bairro reduzido da tabela (início de `BAIRROS_ATENDIDOS`); bairro que não está na lista
+  (BARUERI, OSASCO, BUTANTÃ...) → Região 2 vazia. **Região 1** = a coluna Zona da planilha original (46 valores:
+  Centro, Zona Leste, Zona Norte, Zona Oeste, Zona Sul e os municípios), que é a subdivisão da tabela sem o número.
+  As subdivisões (Centro 1, Zn Leste 1...) não aparecem em nenhuma das duas. A ficha mostra os bairros atendidos do CEP. CEP ausente ou sem correspondência → as duas vazias e pendentes (nunca inventadas).
   Edição manual é preservada; só é substituída quando o CEP do cliente muda para outro prefixo da tabela.
   Para atualizar a tabela: troque o CSV em `dados/` e rode `python scripts/gerar_regioes_cep.py` (gera
   `clientes/regioes_cep.py`); depois "Reclassificar carteira agora". Configurações mostra a tabela e consulta um CEP.
-  Os filtros listam o catálogo completo de cada campo (46 de Região 1, 81 de Região 2; capital primeiro, depois
-  municípios) e filtram pelo valor gravado no cadastro. Enquanto houver clientes classificados pela regra anterior, a
+  Os filtros listam o catálogo completo de cada campo (46 de Região 1, capital primeiro, depois municípios;
+  58 de Região 2 em ordem alfabética) e filtram pelo valor gravado no cadastro. Enquanto houver clientes classificados pela regra anterior, a
   tela mostra "Classificar agora".
 - **Vendedor:** editável na ficha e em lote; preservado nas importações sem coluna de vendedor.
 - **Edição manual** preservada; só é substituída se a informação da planilha que gerou o valor mudar.

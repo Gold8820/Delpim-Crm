@@ -209,16 +209,18 @@ def perfil_pendentes_csv():
 
 @bp.get("/api/configuracoes/regioes")
 def regioes_get():
-    """Tabela oficial de regiões por CEP (somente leitura): cada subdivisão (Região 2) com a sua Região 1 (Zona) e
-    quantos clientes estão gravados em cada uma."""
+    """Tabela oficial de regiões por CEP (somente leitura): cada Região 1 (Zona) com os bairros reduzidos da tabela,
+    a Região 2 da lista oficial correspondente (vazia quando o bairro não está na lista) e quantos clientes estão
+    gravados em cada uma."""
     db = get_db()
     def contagem(campo):
         return {(r[0] or "").lower(): r[1] for r in db.execute(
             f"SELECT lower({campo}), COUNT(*) FROM clientes WHERE {campo} IS NOT NULL GROUP BY 1").fetchall()}
     c1, c2 = contagem("regiao1"), contagem("regiao2")
-    regioes = [{**r, "clientes": c2.get(r["regiao2"].lower(), 0), "clientes_regiao1": c1.get(r["regiao1"].lower(), 0)}
-               for r in perfil.resumo_tabela_cep()]
-    return jsonify({"fonte": "base_cep_regioes_bairros_atendidos.csv", "regioes": regioes,
+    regioes = [{**r, "clientes": c2.get(r["regiao2"].lower(), 0) if r["regiao2"] else 0,
+                "clientes_regiao1": c1.get(r["regiao1"].lower(), 0)} for r in perfil.resumo_tabela_cep()]
+    return jsonify({"fonte": "base_cep_regioes_bairros_atendidos.csv", "fonte_regiao2": "lista oficial de Região 2",
+                    "regioes": regioes,
                     "regioes1": len(perfil.REGIOES1_CEP), "regioes2": len(perfil.REGIOES2_CEP),
                     "prefixos": perfil.regioes_cep.TOTAL_PREFIXOS})
 

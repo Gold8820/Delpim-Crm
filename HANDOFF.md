@@ -22,6 +22,19 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 
 ## 4. ESTADO ATUAL
 
+### Rodada 18 — Região 2 = lista oficial de 58 nomes (substitui a subdivisão da rodada 17)
+- **Fonte:** lista enviada pelo usuário (coluna REGIAO, 480 registros, 58 únicos). O arquivo `.md` não estava no disco;
+  a mesma coluna está na "Planilha sem título.xlsx" (3ª coluna de região, 479 linhas + cabeçalho, 58 únicos) e foi
+  usada. Constante `perfil.REGIOES2_OFICIAIS`, nomes exatamente como na lista.
+- **Regra:** Região 2 = bairro reduzido da tabela de CEP (início de BAIRROS_ATENDIDOS, corte no "–" mesmo sem espaço)
+  quando está na lista (`regiao2_oficial`, sem diferença de maiúsculas/acentos, devolve o nome da lista); senão vazia.
+  Conferido: as 479 linhas da planilha batem pelo CEP nas duas regiões (teste lê a planilha quando ela existe).
+  Região 1 inalterada. 31 bairros da tabela ficam fora da lista (BARUERI, OSASCO, BUTANTÃ, SANTO AMARO...).
+- **Marca nova:** `perfil_auto.regioes_cep_v2` (`CHAVE_CEP`); quem tem só `regioes_cep` (rodada 17) aparece em
+  "Classificar agora". Legado sem correspondência mantém valor do catálogo (normalizado para o nome da lista);
+  "Centro 1" etc. saem. Banco real em 30/11: os 1.279 classificados pela rodada 17, nenhuma região manual.
+- `regiao_por_cep` devolve também `subdivisao`; Configurações agrupa por Região 1 × bairro reduzido (90 linhas).
+
 ### Rodada 17 — Região 1 = Zona (46) e Região 2 = subdivisão (81), as duas pelo CEP
 - **Estrutura correta (definida pelo usuário):** Região 1 = coluna **Zona** da planilha original (46 valores: Centro, Zona Leste/Norte/Oeste/Sul e os municípios); Região 2 = **terceira coluna** (subdivisões Centro 1…6, Zn Leste 1…12... e os municípios; 81 valores = `REGIAO_DA_PLANILHA` do CSV). Bairros atendidos e bairro reduzido são informação da tabela; o campo Bairro do cadastro não muda.
 - **Zona derivada da subdivisão:** `perfil.zona_da_subdivisao()` ("Zn Leste 7" → "Zona Leste", "Centro 3" → "Centro", município igual). Conferido nas 479 linhas da "Planilha sem título.xlsx" (colunas Região/REGIAO/REGIAO): 479/479 iguais; dá exatamente os 46 valores. Bairro reduzido = início de BAIRROS_ATENDIDOS antes do " – " (478/479 iguais à 3ª coluna REGIAO; a diferença era só o " - SP" de Louveira, removido).
