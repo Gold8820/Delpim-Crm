@@ -306,15 +306,20 @@ def _upload(c, conteudo, nome, papel):
     return res.json
 
 
-def _importar(c):
+def _corpo(c, contratos):
     cli = _upload(c, clientes_xlsx(), "clientes.xlsx", "clientes")
-    con = _upload(c, contratos_xlsx(), "contratos.xlsx", "contratos")
-    body = {"chave": "cnpj", "mes_padrao": "2026-11", "substituir_vazios": False,
+    con = _upload(c, contratos, "contratos.xlsx", "contratos")
+    return {"chave": "cnpj", "mes_padrao": "2026-11", "substituir_vazios": False,
             "arquivo_clientes": "clientes.xlsx", "arquivo_contratos": "contratos.xlsx",
             "clientes": {"token": cli["token"], "planilha": cli["planilha"], "mapeamento": cli["mapeamento"]},
             "contratos": {"token": con["token"], "planilha": con["planilha"], "mapeamento": con["mapeamento"]}}
+
+
+def _importar(c):
+    body = _corpo(c, contratos_xlsx())   # sem órfão; o C-100 repetido não bloqueia
     prev = c.post("/api/importacao/previa", json=body)
     assert prev.status_code == 200, prev.json
+    assert prev.json["resumo"]["pode_confirmar"] is True, prev.json["resumo"]["bloqueios"]
     done = c.post("/api/importacao/confirmar", json=body)
     assert done.status_code == 200, done.json
     return prev.json, done.json
@@ -335,6 +340,24 @@ def test_importacao_das_duas_planilhas_relaciona_e_nao_duplica(worker, banco_wor
     # Reimportação idêntica (importação semanal): nada duplica.
     _importar(worker)
     assert contagem() == antes
+
+
+@pytest.mark.parametrize("contratos,bloqueio", [
+    # C-900: CNPJ válido, mas de nenhum cliente da planilha nem do banco
+    (lambda: contratos_xlsx(orfao=True), "contratos_sem_cliente"),
+    # documento com dígito verificador errado nunca é relacionado
+    (lambda: contratos_xlsx(extra=[["99.999.999/0001-99", "C-901", "Plano X", "Ativo", "01/05/2026", 10, 0]]),
+     "contratos_invalido"),
+])
+def test_contrato_sem_cliente_bloqueia_a_importacao_pelo_worker(worker, banco_worker, contratos, bloqueio):
+    body = _corpo(worker, contratos())
+    prev = worker.post("/api/importacao/previa", json=body)
+    assert prev.status_code == 200 and prev.json["resumo"]["pode_confirmar"] is False
+    res = worker.post("/api/importacao/confirmar", json=body)
+    assert res.status_code == 400 and "Nada foi gravado" in res.json["erro"]
+    assert bloqueio in [b["tipo"] for b in res.json["bloqueios"]]
+    contagem = consulta_admin(banco_worker, "SELECT (SELECT count(*) FROM clientes), (SELECT count(*) FROM contratos)")
+    assert contagem[0] == (0, 0)
 
 
 def test_arquivo_enviado_fica_no_banco_entre_as_etapas(worker, banco_worker):
@@ -386,7 +409,7 @@ def test_csv_de_inconsistencias_e_modelo(worker):
     modelo = worker.get("/api/importacao/modelo.csv?tipo=contratos")
     assert modelo.status_code == 200 and modelo.mimetype == "text/csv"
     cli = _upload(worker, clientes_xlsx(), "clientes.xlsx", "clientes")
-    con = _upload(worker, contratos_xlsx(), "contratos.xlsx", "contratos")
+    con = _upload(worker, contratos_xlsx(orfao=True), "contratos.xlsx", "contratos")
     body = {"chave": "cnpj", "mes_padrao": "2026-11",
             "clientes": {"token": cli["token"], "planilha": cli["planilha"], "mapeamento": cli["mapeamento"]},
             "contratos": {"token": con["token"], "planilha": con["planilha"], "mapeamento": con["mapeamento"]}}
@@ -398,8 +421,20 @@ def test_csv_simples_tambem_e_aceito(worker):
     conteudo = ("Código;Razão Social;CNPJ;Valor;Mês\n"
                 f"7;Ômega Ltda;{CNPJ_B};450,00;11/2026\n").encode("utf-8")
     info = _upload(worker, conteudo, "clientes.csv", "clientes")
-    body = {"clientes": {"token": info["token"], "planilha": info["planilha"], "mapeamento": info["mapeamento"]},
-            "arquivo_clientes": "clientes.csv", "mes_padrao": "2026-11"}
-    assert worker.post("/api/importacao/confirmar", json=body).status_code == 200
+    lado = {"token": info["token"], "planilha": info["planilha"], "mapeamento": info["mapeamento"]}
+    # a prévia só da planilha de clientes lê o CSV (valor e classificação), mas não pode ser confirmada sozinha
+    so_clientes = {"clientes": lado, "arquivo_clientes": "clientes.csv", "mes_padrao": "2026-11"}
+    prev = worker.post("/api/importacao/previa", json=so_clientes)
+    assert prev.status_code == 200, prev.json
+    linha = prev.json["linhas"][0]
+    assert (linha["valor_centavos"], linha["classificacao"]) == (45000, "A")
+    assert worker.post("/api/importacao/confirmar", json=so_clientes).status_code == 400
+    # com a planilha de contratos (também CSV simples), o valor do mês vem do contrato
+    contratos = "Código do Cliente;Número do Contrato;Valor Mensal\n7;K-7;450,00\n".encode("utf-8")
+    con = _upload(worker, contratos, "contratos.csv", "contratos")
+    body = {**so_clientes, "chave": "codigo", "arquivo_contratos": "contratos.csv",
+            "contratos": {"token": con["token"], "planilha": con["planilha"], "mapeamento": con["mapeamento"]}}
+    res = worker.post("/api/importacao/confirmar", json=body)
+    assert res.status_code == 200, res.json
     omega = worker.get("/api/clientes", query_string={"q": "omega"}).json["clientes"][0]
     assert omega["classificacao"] == "A"

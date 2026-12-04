@@ -1,5 +1,5 @@
 """Perfil comercial de ponta a ponta: importação → classificação → filtros → edição manual → reimportação."""
-from test_importacao_automatica import CAB_CLIENTES, CAB_CONTRATOS, cnpj, etapa, linha_cliente, linha_contrato
+from test_importacao_automatica import CAB_CLIENTES, cnpj, importar as importar_planilhas, linha_cliente, linha_contrato
 
 CLIENTES = [  # (n, razão social, nome fantasia, bairro, cidade, ramo)  — CEP em CEPS
     (1, "A M DO NASCIMENTO ADEGA * ADEGA PRONTO SOCORRO LOJA 1", "ADEGA PRONTO SOCORRO LOJA 1 * CONTABILIDADE DETECTA",
@@ -37,11 +37,14 @@ def linhas_clientes(mudar=None):
     return out
 
 
-def importar(client):
-    _, _, feito_c = etapa(client, "clientes", CAB_CLIENTES, linhas_clientes())
-    _, _, feito_k = etapa(client, "contratos", CAB_CONTRATOS,
-                          [linha_contrato("100", cnpj(1)), linha_contrato("200", cnpj(2)), linha_contrato("300", cnpj(5))])
-    return feito_c, feito_k
+CONTRATOS = [("100", 1), ("200", 2), ("300", 5)]     # só 1, 2 e 5 têm contrato
+
+
+def importar(client, linhas=None, cab=CAB_CLIENTES, **kw):
+    """Importa as duas planilhas juntas (clientes de `linhas`, padrão `linhas_clientes()`; sempre os mesmos contratos)."""
+    _, _, _, feito = importar_planilhas(client, linhas if linhas is not None else linhas_clientes(),
+                                        [linha_contrato(num, cnpj(n)) for num, n in CONTRATOS], cab_cli=cab, **kw)
+    return feito
 
 
 def lista(client, **filtros):
@@ -59,7 +62,7 @@ def docs(r):
 
 
 def test_importacao_classifica_e_relata_duvidas(client, consulta):
-    feito_c, feito_k = importar(client)
+    feito_k = importar(client)
     assert feito_k["perfil"]["processados"] == 9
     c = por_doc(client)
     a = c[cnpj(1)]
@@ -126,7 +129,7 @@ def test_filtros_de_regiao_1_e_2_usam_a_classificacao_do_cadastro(client, consul
     # 2 na Vila Buarque, 6 no Centro (Sé), 3 no Brás, 7 em Barueri (bairro fora da lista); os demais como em CEPS
     mudar = {2: {"CEP": "01200-000"}, 6: {"CEP": "01001-000"}, 3: {"CEP": "03000-000"}, 7: {"CEP": "06400-000"}}
     linhas = [l + [vendedores[i + 1]] for i, l in enumerate(linhas_clientes(mudar))]
-    etapa(client, "clientes", cab, linhas, nome="clientes-vendedor.xls", salvar_padrao=False)
+    importar(client, linhas, cab, nome_cli="clientes-vendedor.xls", salvar_padrao=False)
 
     # 1) opções: os catálogos completos e separados; a ficha usa as mesmas listas (meta.opcoes)
     meta = client.get("/api/meta").json["perfil"]
@@ -244,11 +247,11 @@ def test_edicao_manual_preservada_na_reimportacao(client):
     d = client.get(f"/api/clientes/{cid}").json
     assert (d["tipo_cadastro"], d["regiao1"], d["regiao2"], d["vendedor"]) == ("Revenda", "Zona Leste", "Penha", "Carla")
     # o nome passou a ter (INATIVO): informação nova substitui o tipo manual; a região manual continua
-    etapa(client, "clientes", CAB_CLIENTES, linhas_clientes({6: {"Razão Social": "(INATIVO) DIOGO DA SILVA ALMEIDA COSTA"}}))
+    importar(client, linhas_clientes({6: {"Razão Social": "(INATIVO) DIOGO DA SILVA ALMEIDA COSTA"}}))
     d = client.get(f"/api/clientes/{cid}").json
     assert (d["tipo_cadastro"], d["regiao1"]) == ("Ex-cliente", "Zona Leste")
     # CEP fora da tabela cadastrado: sem correspondência, a Região 1 manual não é sobrescrita
-    etapa(client, "clientes", CAB_CLIENTES, linhas_clientes({6: {"CEP": "97650-000"}}))
+    importar(client, linhas_clientes({6: {"CEP": "97650-000"}}))
     assert client.get(f"/api/clientes/{cid}").json["regiao1"] == "Zona Leste"
 
 
@@ -289,7 +292,7 @@ def test_consulta_de_cep_e_tabela(client):
 def test_vendedor_da_planilha_e_em_lote(client):
     cab = CAB_CLIENTES + ["Vendedor"]
     linhas = [l + (["Marcos"] if i == 0 else [""]) for i, l in enumerate(linhas_clientes())]
-    etapa(client, "clientes", cab, linhas, nome="clientes-vendedor.xls", salvar_padrao=False)
+    importar(client, linhas, cab, nome_cli="clientes-vendedor.xls", salvar_padrao=False)
     c = por_doc(client)
     assert c[cnpj(1)]["vendedor"] == "Marcos" and c[cnpj(2)]["vendedor"] is None
 
@@ -349,7 +352,7 @@ def test_reimportacao_sem_alteracoes_preenche_clientes_antigos(client, consulta)
     importar(client)
     consulta("UPDATE clientes SET perfil_auto = '{}'::jsonb, tipo_cadastro = NULL, escritorio_contabil = NULL, "
              "regiao1 = NULL, regiao2 = NULL")
-    _, _, feito = etapa(client, "clientes", CAB_CLIENTES, linhas_clientes())
+    feito = importar(client)
     assert feito["clientes_novos"] == 0 and feito["clientes_atualizados"] == 0      # nada mudou no cadastro...
     assert feito["perfil"]["diagnostico"]["nunca_classificados"] == 0               # ...mas o perfil foi preenchido
     c = por_doc(client)[cnpj(1)]

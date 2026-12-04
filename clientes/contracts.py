@@ -20,7 +20,7 @@ from .repository import _json_obj
 from .validation import (CONTRACT_CLIENT_FIELDS, CONTRACT_EXTRA_LABELS, CONTRACT_LABELS, display_name, extras_from,
                          flag_sim, merge_extras, format_cnpj,
                          format_money, is_blank, key_cnpj, key_codigo, merge_note, month_label,
-                         normalize_contract, to_text)
+                         normalize_contract, parse_cnpj, to_text)
 
 TIPOS = {
     "invalido": "Informação inválida",
@@ -29,7 +29,15 @@ TIPOS = {
     "sem_cliente": "Contrato sem cliente correspondente",
     "cliente_sem_contrato": "Cliente sem contrato",
     "campo_ignorado": "Campo inválido ignorado (registro importado)",
+    "sem_documento": "Cliente sem CPF/CNPJ (identificado pelo nome)",
 }
+
+# Problemas que impedem a confirmação da importação (tudo ou nada): contrato sem cliente, contrato com
+# documento ausente/inválido ou com vínculo a outro cliente, e conflito de identificação de clientes.
+# Linha repetida (duplicado), campo de contato ignorado e cliente sem documento não bloqueiam: aparecem no
+# resumo e no relatório.
+BLOQUEANTES = {("contratos", "sem_cliente"), ("contratos", "invalido"), ("contratos", "conflito"),
+               ("clientes", "conflito")}
 
 # campo da planilha -> chave do valor normalizado
 _FIELD_MAP = {"produto": "produto", "situacao": "situacao", "data_inicio": "data_inicio",
@@ -154,6 +162,11 @@ def process(ctx) -> dict:
             reject("invalido", "Mês de referência não informado para o valor desta linha.")
             continue
 
+        if by_cnpj:
+            erro_doc = parse_cnpj(clean["chave"])[1]
+            if erro_doc:   # documento inválido nunca é relacionado (nem por aproximação)
+                reject("invalido", f"CPF/CNPJ do cliente inválido (“{clean['chave']}”): {erro_doc}")
+                continue
         key = key_cnpj(clean["chave"]) if by_cnpj else key_codigo(clean["chave"])
         entity = ctx.find_entity(ctx.chave, key)
         if entity is None:

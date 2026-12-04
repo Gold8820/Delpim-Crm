@@ -1,11 +1,19 @@
 """Dados adicionais da planilha de clientes na ficha: consulta e edição, sem perder nada."""
-from test_importacao_automatica import CAB_CLIENTES, cnpj, etapa, linha_cliente
+from apoio_importacao import confirmar_com_contratos
+from test_importacao_automatica import CAB_CLIENTES, MES, cnpj, enviar, linha_cliente
 
 
 def importar(client, **mudar):
+    """Envia a planilha de clientes como o navegador e confirma junto com uma planilha de contratos mínima
+    (a confirmação exige as duas)."""
     linhas = [linha_cliente(1, cnpj(1), **{"Inscricao Estadual": "123.456.789.110", "Inscrição Municipal": "998877",
                                            "Contato Cobrança": "Maria", **mudar})]
-    etapa(client, "clientes", CAB_CLIENTES, linhas)
+    up = enviar(client, CAB_CLIENTES, linhas, "clientes", "clientes.xls")
+    corpo = {"clientes": {"token": up["token"], "planilha": up["planilha"], "mapeamento": up["mapeamento"]},
+             "mes_padrao": MES, "arquivo_clientes": "clientes.xls"}
+    previa = client.post("/api/importacao/previa", json=corpo)
+    assert previa.status_code == 200, previa.json
+    confirmar_com_contratos(client, corpo, previa.json["linhas"])
     return client.get("/api/clientes", query_string={"q": cnpj(1)}).json["clientes"][0]["id"]
 
 

@@ -1,8 +1,9 @@
-"""Importação automática em duas etapas (clientes, depois contratos), com os cabeçalhos REAIS das planilhas.
+"""Importação automática das duas planilhas (clientes e contratos), com os cabeçalhos REAIS das planilhas.
 
 Os dados são fictícios; os nomes das colunas são exatamente os dos arquivos reais fornecidos.
-Cada etapa usa o mesmo caminho da tela: linhas em lotes (/api/importacao/lote), prévia e confirmação,
-com o mapeamento reconhecido automaticamente (sem associação manual).
+Cada importação usa o mesmo caminho da tela: linhas em lotes (/api/importacao/lote), prévia e confirmação,
+com o mapeamento reconhecido automaticamente (sem associação manual). Desde a Rodada 19 a confirmação exige as
+duas planilhas juntas, sem bloqueios, e grava tudo numa única transação (tudo ou nada).
 """
 import time
 
@@ -74,23 +75,49 @@ def enviar(client, cabecalho, linhas, papel, nome, linhas_iniciais=(), lote=400)
     return res.json
 
 
-def etapa(client, papel, cabecalho, linhas, nome=None, salvar_padrao=True, **kw):
-    """Uma etapa completa da tela: envio, prévia e confirmação (mapeamento automático)."""
-    up = enviar(client, cabecalho, linhas, papel, nome or f"{papel}.xls", **kw)
-    corpo = {papel: {"token": up["token"], "planilha": up["planilha"], "mapeamento": up["mapeamento"]},
-             "mes_padrao": MES, f"arquivo_{papel}": nome or f"{papel}.xls"}
-    if papel == "contratos":
-        corpo["chave"] = up["chave"]
+def lado(up):
+    return {"token": up["token"], "planilha": up["planilha"], "mapeamento": up["mapeamento"]}
+
+
+def importar(client, clientes, contratos, cab_cli=CAB_CLIENTES, cab_con=CAB_CONTRATOS, nome_cli="clientes.xls",
+             nome_con="contratos.xls", salvar_padrao=True, esperado=200):
+    """Uma importação completa da tela com as duas planilhas: envio de cada uma, prévia e confirmação
+    (mapeamento automático). Com `salvar_padrao`, o reconhecimento de cada planilha sem configuração é salvo como
+    padrão (como a tela oferece). Retorna (envio dos clientes, envio dos contratos, prévia, confirmação)."""
+    up_cli = enviar(client, cab_cli, clientes, "clientes", nome_cli)
+    up_con = enviar(client, cab_con, contratos, "contratos", nome_con)
+    corpo = {"clientes": lado(up_cli), "contratos": lado(up_con), "chave": up_con["chave"], "mes_padrao": MES,
+             "arquivo_clientes": nome_cli, "arquivo_contratos": nome_con}
     previa = client.post("/api/importacao/previa", json=corpo)
     assert previa.status_code == 200, previa.json
     feito = client.post("/api/importacao/confirmar", json=corpo)
-    assert feito.status_code == 200, feito.json
-    if salvar_padrao and not up["configuracao"]:
-        r = client.post("/api/importacao/configuracoes/do-arquivo", json={
-            "papel": papel, "token": up["token"], "planilha": up["planilha"], "mapeamento": up["mapeamento"],
-            "chave": up["chave"] if papel == "contratos" else None})
-        assert r.status_code == 200, r.json
-    return up, previa.json, feito.json
+    assert feito.status_code == esperado, feito.json
+    if salvar_padrao and esperado == 200:
+        for papel, up in (("clientes", up_cli), ("contratos", up_con)):
+            if up["configuracao"]:
+                continue
+            r = client.post("/api/importacao/configuracoes/do-arquivo", json={
+                "papel": papel, "token": up["token"], "planilha": up["planilha"], "mapeamento": up["mapeamento"],
+                "chave": up["chave"] if papel == "contratos" else None})
+            assert r.status_code == 200, r.json
+    return up_cli, up_con, previa.json, feito.json
+
+
+def contratos_minimos(clientes, cab_cli=CAB_CLIENTES):
+    """Planilha de contratos mínima: um contrato por cliente com documento (número fixo por documento, para a
+    reimportação não duplicar). Usada nos testes de regras do cadastro de clientes."""
+    i = cab_cli.index("Documento")
+    docs = [l[i] for l in clientes if l[i]]
+    return [linha_contrato("M-" + "".join(c for c in d if c.isdigit()), d) for d in dict.fromkeys(docs)]
+
+
+def etapa(client, papel, cabecalho, linhas, nome=None, salvar_padrao=True):
+    """Compatibilidade com testes que importam só a planilha de clientes: confirma junto com a planilha de
+    contratos mínima (`contratos_minimos`), já que a confirmação exige as duas. Retorna (envio, prévia, confirmação)."""
+    assert papel == "clientes", "importe contratos com importar(), junto com a planilha de clientes"
+    up, _, previa, feito = importar(client, linhas, contratos_minimos(linhas, cabecalho), cab_cli=cabecalho,
+                                    nome_cli=nome or "clientes.xls", salvar_padrao=salvar_padrao)
+    return up, previa, feito
 
 
 def contagem(consulta):
@@ -127,70 +154,83 @@ def test_variacoes_de_cabecalho_acentos_maiusculas_espacos(client):
     assert up["mapeamento"]["observacoes"] == 5 and up["mapeamento"]["inscricao_estadual"] == 4
 
 
-# ============================================================================ duas etapas independentes
+# ============================================================================ as duas planilhas juntas
 
-def test_clientes_e_depois_contratos_relacionados_pelo_documento(client, consulta):
+def test_clientes_e_contratos_relacionados_pelo_documento(client, consulta):
     clientes = [linha_cliente(1, format_cnpj(cnpj(1))), linha_cliente(2, cnpj(2)),
                 linha_cliente(3, "123.456.789-09".replace("123.456.789-09", format_cnpj(cpf(3))), pessoa="Física")]
-    _, previa, feito = etapa(client, "clientes", CAB_CLIENTES, clientes)
-    assert feito["clientes_novos"] == 3 and feito["linhas_rejeitadas"] == 0
     contratos = [linha_contrato(101, cnpj(1), 600), linha_contrato(102, format_cnpj(cnpj(1)), 500),
                  linha_contrato(201, cnpj(2), 150), linha_contrato(301, cpf(3), 90),          # CPF sem pontuação
                  linha_contrato(999, cnpj(99), 10)]                                         # cliente inexistente
-    _, prev_c, feito_c = etapa(client, "contratos", CAB_CONTRATOS, contratos)
-    r = prev_c["resumo"]
+    # contrato sem cliente bloqueia a confirmação: nada é gravado, de nenhuma das planilhas
+    _, _, prev, recusa = importar(client, clientes, contratos, esperado=400)
+    r = prev["resumo"]
     assert (r["contratos_lidos"], r["contratos_relacionados"], r["contratos_sem_cliente"]) == (5, 4, 1)
-    assert feito_c["contratos_novos"] == 4
-    sem = [i for i in prev_c["inconsistencias"] if i["tipo"] == "sem_cliente"]
+    assert r["pode_confirmar"] is False
+    assert [(b["tipo"], b["quantidade"]) for b in r["bloqueios"]] == [("contratos_sem_cliente", 1)]
+    sem = [i for i in prev["inconsistencias"] if i["tipo"] == "sem_cliente"]
     assert len(sem) == 1 and sem[0]["identificacao"] == "999"   # não relaciona por nome: vira inconsistência
+    assert "Nada foi gravado" in recusa["erro"] and [b["tipo"] for b in recusa["bloqueios"]] == ["contratos_sem_cliente"]
+    assert set(contagem(consulta).values()) == {0}
+    # sem o contrato órfão: as duas planilhas são gravadas juntas
+    _, _, prev, feito = importar(client, clientes, contratos[:-1])
+    assert prev["resumo"]["pode_confirmar"] is True and prev["resumo"]["bloqueios"] == []
+    assert feito["clientes_novos"] == 3 and feito["linhas_rejeitadas"] == 0
+    assert feito["contratos_novos"] == 4 and prev["resumo"]["contratos_relacionados"] == 4
     alfa = consulta("SELECT p.valor_centavos, p.classificacao FROM pagamentos_mensais p JOIN clientes c "
                     "ON c.id = p.cliente_id WHERE c.cnpj = %s", (cnpj(1),))
     assert [tuple(r) for r in alfa] == [(110000, "A+")]                            # 600 + 500 = soma dos contratos do cliente
     assert consulta("SELECT cnpj FROM clientes WHERE dados_extras->>'pessoa' = 'Física'")[0][0] == cpf(3)
 
 
-def test_erro_na_planilha_de_clientes_nao_impede_a_de_contratos(client, consulta):
-    etapa(client, "clientes", CAB_CLIENTES, [linha_cliente(1, cnpj(1))])
-    # Planilha de clientes quebrada: sem nenhuma coluna reconhecível -> a tela não grava nada dela
-    up = enviar(client, ["Coluna A", "Coluna B"], [["x", "y"]], "clientes", "ruim.xls")
-    assert up["colunas_desconhecidas"] and up["mapeamento"]["cnpj"] is None
-    # ... e a de contratos segue normalmente, relacionando ao cliente que já existe
-    _, prev, feito = etapa(client, "contratos", CAB_CONTRATOS, [linha_contrato(5, cnpj(1))])
-    assert feito["contratos_novos"] == 1 and prev["resumo"]["contratos_relacionados"] == 1
+def test_planilha_de_clientes_com_erro_impede_a_importacao(client, consulta):
+    """Regra das duas planilhas: a de contratos não é gravada sozinha, nem quando a de clientes está quebrada."""
+    importar(client, [linha_cliente(1, cnpj(1))], [linha_contrato(5, cnpj(1))])
+    antes = contagem(consulta)
+    # Planilha de clientes quebrada: sem nenhuma coluna reconhecível
+    ruim = enviar(client, ["Coluna A", "Coluna B"], [["x", "y"]], "clientes", "ruim.xls")
+    assert ruim["colunas_desconhecidas"] and ruim["mapeamento"]["cnpj"] is None
+    upc = enviar(client, CAB_CONTRATOS, [linha_contrato(5, cnpj(1), 450), linha_contrato(6, cnpj(1))], "contratos",
+                 "contratos.xls")
+    corpo = {"clientes": lado(ruim), "contratos": lado(upc), "chave": upc["chave"], "mes_padrao": MES}
+    res = client.post("/api/importacao/confirmar", json=corpo)        # recusada pela planilha de clientes
+    assert res.status_code == 400 and "CNPJ" in res.json["erro"] and "identifica clientes" in res.json["erro"]
+    # ... e só a de contratos também é recusada, mesmo relacionando ao cliente que já existe
+    so_contratos = {"contratos": lado(upc), "chave": upc["chave"], "mes_padrao": MES}
+    res = client.post("/api/importacao/confirmar", json=so_contratos)
+    assert res.status_code == 400 and "planilha de clientes e a planilha de contratos" in res.json["erro"]
+    assert contagem(consulta) == antes
+    assert consulta("SELECT valor_centavos FROM contrato_valores")[0][0] == 30000     # contrato 5 intacto
 
 
-def test_cada_etapa_tem_transacao_propria(client, consulta, monkeypatch):
-    etapa(client, "clientes", CAB_CLIENTES, [linha_cliente(1, cnpj(1)), linha_cliente(2, cnpj(2))])
+def test_importacao_grava_as_duas_planilhas_numa_unica_transacao(client, consulta, monkeypatch):
     from clientes import importer
-    up = enviar(client, CAB_CONTRATOS, [linha_contrato(1, cnpj(1)), linha_contrato(2, cnpj(2))], "contratos", "c.xls")
-    corpo = {"contratos": {"token": up["token"], "planilha": up["planilha"], "mapeamento": up["mapeamento"]},
-             "mes_padrao": MES, "chave": "cnpj"}
 
     def falha(*a, **k):
         raise RuntimeError("falha simulada")
     monkeypatch.setattr(importer, "gravar_pagamentos", falha)
-    assert client.post("/api/importacao/confirmar", json=corpo).status_code == 500
+    importar(client, [linha_cliente(1, cnpj(1)), linha_cliente(2, cnpj(2))],
+             [linha_contrato(1, cnpj(1)), linha_contrato(2, cnpj(2))], esperado=500)
     c = contagem(consulta)
-    assert c["clientes"] == 2 and c["contratos"] == 0           # clientes já gravados; contratos: nada parcial
+    assert c["clientes"] == 0 and c["contratos"] == 0           # tudo ou nada: nem clientes nem contratos
+    assert c["contrato_valores"] == 0 and c["pagamentos_mensais"] == 0
 
 
 def test_reimportacao_semanal_nao_duplica(client, consulta):
     clientes = [linha_cliente(i, cnpj(i)) for i in range(1, 21)]
     contratos = [linha_contrato(1000 + i, cnpj(i), 100 + i) for i in range(1, 21)]
-    etapa(client, "clientes", CAB_CLIENTES, clientes)
-    etapa(client, "contratos", CAB_CONTRATOS, contratos)
+    importar(client, clientes, contratos)
     antes = contagem(consulta)
-    _, _, f1 = etapa(client, "clientes", CAB_CLIENTES, clientes)
-    _, _, f2 = etapa(client, "contratos", CAB_CONTRATOS, contratos)
+    _, _, _, f = importar(client, clientes, contratos)
     assert contagem(consulta) == antes
-    assert (f1["clientes_novos"], f1["clientes_atualizados"], f1["clientes_sem_alteracao"]) == (0, 0, 20)
-    assert (f2["contratos_novos"], f2["contratos_atualizados"], f2["contratos_sem_alteracao"]) == (0, 0, 20)
+    assert (f["clientes_novos"], f["clientes_atualizados"], f["clientes_sem_alteracao"]) == (0, 0, 20)
+    assert (f["contratos_novos"], f["contratos_atualizados"], f["contratos_sem_alteracao"]) == (0, 0, 20)
 
 
 def test_atualiza_contrato_existente_pelo_numero(client, consulta):
-    etapa(client, "clientes", CAB_CLIENTES, [linha_cliente(1, cnpj(1))])
-    etapa(client, "contratos", CAB_CONTRATOS, [linha_contrato(7, cnpj(1), 300, obs="primeira")])
-    _, prev, feito = etapa(client, "contratos", CAB_CONTRATOS, [linha_contrato(7, cnpj(1), 450, **{"Quantidade Parcelas": 60})])
+    clientes = [linha_cliente(1, cnpj(1))]
+    importar(client, clientes, [linha_contrato(7, cnpj(1), 300, obs="primeira")])
+    _, _, prev, feito = importar(client, clientes, [linha_contrato(7, cnpj(1), 450, **{"Quantidade Parcelas": 60})])
     assert feito["contratos_novos"] == 0 and feito["contratos_atualizados"] == 1
     assert consulta("SELECT COUNT(*) FROM contratos")[0][0] == 1
     obs, extras = consulta("SELECT observacoes, dados_extras FROM contratos")[0]
@@ -202,12 +242,14 @@ def test_atualiza_contrato_existente_pelo_numero(client, consulta):
 # ============================================================================ dados adicionais e observações
 
 def test_dados_adicionais_do_cliente_e_preservacao(client, consulta):
-    etapa(client, "clientes", CAB_CLIENTES, [linha_cliente(7, cnpj(7), **{"Inscricao Estadual": "123.456.789.110"})])
+    contratos = [linha_contrato(1, cnpj(7))]
+    importar(client, [linha_cliente(7, cnpj(7), **{"Inscricao Estadual": "123.456.789.110"})], contratos)
     extras = consulta("SELECT dados_extras FROM clientes")[0][0]
     assert extras["inscricao_estadual"] == "123.456.789.110" and extras["referencia"] == "Perto da praça"
     assert extras["optante_simples"] == "NÃO" and extras["codigo_ibge"] == "3550308"
     # nova planilha com a inscrição vazia: o valor guardado continua
-    _, _, feito = etapa(client, "clientes", CAB_CLIENTES, [linha_cliente(7, cnpj(7), **{"Inscricao Estadual": "", "Contato": "Novo"})])
+    _, _, _, feito = importar(client, [linha_cliente(7, cnpj(7), **{"Inscricao Estadual": "", "Contato": "Novo"})],
+                              contratos)
     extras = consulta("SELECT dados_extras FROM clientes")[0][0]
     assert extras["inscricao_estadual"] == "123.456.789.110" and extras["contato"] == "Novo"
     assert feito["clientes_atualizados"] == 1
@@ -218,8 +260,8 @@ def test_dados_adicionais_do_cliente_e_preservacao(client, consulta):
 
 def test_observacoes_de_cliente_e_contrato_separadas(client, consulta):
     cab = CAB_CLIENTES + ["Observações"]
-    etapa(client, "clientes", cab, [linha_cliente(1, cnpj(1)) + ["Observação do cliente"]])
-    etapa(client, "contratos", CAB_CONTRATOS, [linha_contrato(1, cnpj(1), obs="Observação do contrato")])
+    importar(client, [linha_cliente(1, cnpj(1)) + ["Observação do cliente"]],
+             [linha_contrato(1, cnpj(1), obs="Observação do contrato")], cab_cli=cab)
     cid = consulta("SELECT id FROM clientes")[0][0]
     ficha = client.get(f"/api/clientes/{cid}").json
     assert ficha["observacoes"] == "Observação do cliente"
@@ -230,10 +272,11 @@ def test_observacoes_de_cliente_e_contrato_separadas(client, consulta):
 # ============================================================================ mapeamento padrão salvo e colunas novas
 
 def test_padrao_salvo_na_primeira_importacao_e_coluna_nova_relatada(client):
-    up, _, _ = etapa(client, "clientes", CAB_CLIENTES, [linha_cliente(1, cnpj(1))])
-    assert up["configuracao"] is None
+    up, upc, _, _ = importar(client, [linha_cliente(1, cnpj(1))], [linha_contrato(1, cnpj(1))])
+    assert up["configuracao"] is None and upc["configuracao"] is None
     cfgs = client.get("/api/importacao/configuracoes").json
     assert cfgs["clientes"][0]["padrao"] == 1                # reconhecimento salvo como padrão
+    assert cfgs["contratos"][0]["padrao"] == 1
     # semana seguinte: colunas em outra ordem + uma coluna nova desconhecida
     cab = list(reversed(CAB_CLIENTES)) + ["Coluna Inventada"]
     linha = list(reversed(linha_cliente(2, cnpj(2)))) + ["?"]
@@ -244,7 +287,7 @@ def test_padrao_salvo_na_primeira_importacao_e_coluna_nova_relatada(client):
 
 
 def test_coluna_do_padrao_renomeada_usa_sugestao_e_avisa(client):
-    etapa(client, "contratos", CAB_CONTRATOS, [linha_contrato(1, cnpj(1))], salvar_padrao=True)
+    importar(client, [linha_cliente(1, cnpj(1))], [linha_contrato(1, cnpj(1))], salvar_padrao=True)
     cab = ["Número do Contrato" if c == "Nº" else c for c in CAB_CONTRATOS]
     up = enviar(client, cab, [linha_contrato(2, cnpj(1))], "contratos", "c.xls")
     assert "numero_contrato" in up["pendencias"]
@@ -254,9 +297,8 @@ def test_coluna_do_padrao_renomeada_usa_sugestao_e_avisa(client):
 # ============================================================================ Curva ABC: fonte do valor pago
 
 def test_contrato_encerrado_conta_zero_no_mes(client, consulta):
-    etapa(client, "clientes", CAB_CLIENTES, [linha_cliente(1, cnpj(1))])
-    _, prev, _ = etapa(client, "contratos", CAB_CONTRATOS, [linha_contrato(1, cnpj(1), 700),
-                                                           linha_contrato(2, cnpj(1), 900, encerrado="Sim")])
+    _, _, prev, _ = importar(client, [linha_cliente(1, cnpj(1))], [linha_contrato(1, cnpj(1), 700),
+                                                                   linha_contrato(2, cnpj(1), 900, encerrado="Sim")])
     assert tuple(consulta("SELECT valor_centavos, classificacao FROM pagamentos_mensais")[0]) == (70000, "A")
     assert any("contrato encerrado" in a for l in prev["contratos_linhas"] for a in l.get("avisos", []))
 
@@ -266,21 +308,20 @@ def test_fonte_configuravel_atrasados_e_desligada(client, consulta):
                                                                "excluir_atrasados": False}
     r = client.put("/api/configuracoes/fonte-valor", json={"ativo": True, "excluir_encerrados": True, "excluir_atrasados": True})
     assert r.status_code == 200 and r.json["excluir_atrasados"] is True
-    etapa(client, "clientes", CAB_CLIENTES, [linha_cliente(1, cnpj(1)), linha_cliente(2, cnpj(2))])
-    etapa(client, "contratos", CAB_CONTRATOS, [linha_contrato(1, cnpj(1), 500, atrasado=2), linha_contrato(2, cnpj(2), 200)])
-    valores = dict(consulta("SELECT c.cnpj, p.valor_centavos FROM pagamentos_mensais p JOIN clientes c ON c.id = p.cliente_id"))
+    clientes = [linha_cliente(1, cnpj(1)), linha_cliente(2, cnpj(2))]
+    importar(client, clientes, [linha_contrato(1, cnpj(1), 500, atrasado=2), linha_contrato(2, cnpj(2), 200)])
+    sql = "SELECT c.cnpj, p.valor_centavos FROM pagamentos_mensais p JOIN clientes c ON c.id = p.cliente_id"
+    valores = dict(consulta(sql))
     assert valores == {cnpj(1): 0, cnpj(2): 20000}
     client.put("/api/configuracoes/fonte-valor", json={"ativo": False, "excluir_encerrados": True, "excluir_atrasados": True})
-    antes = consulta("SELECT COUNT(*) FROM pagamentos_mensais")[0][0]
-    etapa(client, "contratos", CAB_CONTRATOS, [linha_contrato(3, cnpj(1), 999)])
-    assert consulta("SELECT COUNT(*) FROM pagamentos_mensais")[0][0] == antes   # desligada: valores do mês intactos
+    importar(client, clientes, [linha_contrato(3, cnpj(1), 999)])
+    assert dict(consulta(sql)) == valores                                     # desligada: valores do mês intactos
     assert consulta("SELECT COUNT(*) FROM contratos")[0][0] == 3                # o contrato foi gravado
 
 
 def test_valor_parcela_futuro_e_original_nunca_viram_valor_pago(client, consulta):
-    etapa(client, "clientes", CAB_CLIENTES, [linha_cliente(1, cnpj(1))])
-    etapa(client, "contratos", CAB_CONTRATOS, [linha_contrato(1, cnpj(1), 120, **{"Valor Original": 99999,
-                                                                               "Valor Parcela Futuro": 88888})])
+    importar(client, [linha_cliente(1, cnpj(1))], [linha_contrato(1, cnpj(1), 120, **{"Valor Original": 99999,
+                                                                                      "Valor Parcela Futuro": 88888})])
     assert tuple(consulta("SELECT valor_centavos, classificacao FROM pagamentos_mensais")[0]) == (12000, "C")
 
 
@@ -292,35 +333,43 @@ def test_volume_real_1150_clientes_e_513_contratos(client, consulta):
     contratos = [linha_contrato(10000 + i, cnpj(i % 1030 + 1), 100 + i % 900) for i in range(493)] + \
                 [linha_contrato(20000 + i, cpf(1031 + i), 80) for i in range(20)]
     t0 = time.perf_counter()
-    _, _, f1 = etapa(client, "clientes", CAB_CLIENTES, clientes)
+    _, _, prev, f = importar(client, clientes, contratos)
     t1 = time.perf_counter()
-    _, prev, f2 = etapa(client, "contratos", CAB_CONTRATOS, contratos)
-    t2 = time.perf_counter()
-    assert f1["clientes_novos"] == 1150 and f1["linhas_rejeitadas"] == 0
-    assert f2["contratos_novos"] == 513 and prev["resumo"]["contratos_relacionados"] == 513
+    assert f["clientes_novos"] == 1150 and f["linhas_rejeitadas"] == 0
+    assert f["contratos_novos"] == 513 and prev["resumo"]["contratos_relacionados"] == 513
     c = contagem(consulta)
     assert c["clientes"] == 1150 and c["contratos"] == 513
-    print(f"\nvolume: clientes {t1 - t0:.1f}s, contratos {t2 - t1:.1f}s (local, CPython)")
+    print(f"\nvolume: clientes + contratos {t1 - t0:.1f}s (local, CPython)")
     # reimportação completa sem duplicar
-    etapa(client, "clientes", CAB_CLIENTES, clientes)
-    etapa(client, "contratos", CAB_CONTRATOS, contratos)
+    _, _, _, f = importar(client, clientes, contratos)
     assert contagem(consulta) == c
+    assert (f["clientes_novos"], f["contratos_novos"]) == (0, 0)
 
 
 def test_email_ou_telefone_invalido_nao_impede_o_cadastro(client, consulta):
-    _, prev, feito = etapa(client, "clientes", CAB_CLIENTES, [linha_cliente(1, cnpj(1), **{"E-mail": "sem-arroba"}),
-                                                             linha_cliente(2, cnpj(2), **{"Telefone": "12"})])
+    clientes = [linha_cliente(1, cnpj(1), **{"E-mail": "sem-arroba"}), linha_cliente(2, cnpj(2), **{"Telefone": "12"})]
+    _, _, prev, feito = importar(client, clientes, contratos_minimos(clientes))
     assert feito["clientes_novos"] == 2 and feito["linhas_rejeitadas"] == 0
     tipos = [i["tipo"] for i in prev["inconsistencias"]]
     assert tipos.count("campo_ignorado") == 2
     assert consulta("SELECT email FROM clientes WHERE cnpj = %s", (cnpj(1),))[0][0] is None
 
 
-def test_cliente_sem_documento_vai_para_o_relatorio(client):
-    _, prev, feito = etapa(client, "clientes", CAB_CLIENTES, [linha_cliente(1, ""), linha_cliente(2, cnpj(2))])
-    assert feito["clientes_novos"] == 1 and feito["linhas_rejeitadas"] == 1
-    erro = [i for i in prev["inconsistencias"] if i["tipo"] == "invalido"][0]
-    assert erro["linha"] == 2 and "CNPJ" in erro["motivo"]
+def test_cliente_sem_documento_e_identificado_pelo_nome(client, consulta):
+    clientes = [linha_cliente(1, ""), linha_cliente(2, cnpj(2))]
+    contratos = [linha_contrato(1, cnpj(2))]
+    _, _, prev, feito = importar(client, clientes, contratos)
+    assert feito["clientes_novos"] == 2 and feito["linhas_rejeitadas"] == 0
+    assert prev["resumo"]["clientes_sem_documento"] == 1 and prev["resumo"]["pode_confirmar"] is True
+    aviso = [i for i in prev["inconsistencias"] if i["tipo"] == "sem_documento"]
+    assert len(aviso) == 1 and aviso[0]["linha"] == 2 and aviso[0]["identificacao"].startswith("SD-")
+    assert not [i for i in prev["inconsistencias"] if i["tipo"] == "invalido"]
+    codigo, documento = consulta("SELECT codigo, cnpj FROM clientes WHERE razao_social = %s",
+                                 ("Empresa Teste 1 Ltda",))[0]
+    assert codigo == aviso[0]["identificacao"] and len(codigo) == 11 and not documento
+    # reimportação: reconhecido pelo mesmo nome, sem duplicar
+    _, _, _, feito = importar(client, clientes, contratos)
+    assert feito["clientes_novos"] == 0 and consulta("SELECT COUNT(*) FROM clientes")[0][0] == 2
 
 
 def test_mapeamento_antigo_sem_observacoes_passa_a_importar_observacoes(client, consulta):
@@ -331,8 +380,7 @@ def test_mapeamento_antigo_sem_observacoes_passa_a_importar_observacoes(client, 
     r = client.post("/api/importacao/configuracoes", json={"tipo": "contratos", "nome": "Contratos — 17/11/2026",
                                                            "mapeamento": antigo, "chave": "cnpj", "padrao": True})
     assert r.status_code == 200, r.json
-    etapa(client, "clientes", CAB_CLIENTES, [linha_cliente(1, cnpj(1))])
-    up, _, _ = etapa(client, "contratos", CAB_CONTRATOS, [linha_contrato(1, cnpj(1), obs="Renovar em março")])
+    _, up, _, _ = importar(client, [linha_cliente(1, cnpj(1))], [linha_contrato(1, cnpj(1), obs="Renovar em março")])
     assert up["configuracao"]["nome"] == "Contratos — 17/11/2026" and up["colunas_desconhecidas"] == []
     obs, extras = consulta("SELECT observacoes, dados_extras FROM contratos")[0]
     assert obs == "Renovar em março" and extras["quantidade_parcelas"] == "48"

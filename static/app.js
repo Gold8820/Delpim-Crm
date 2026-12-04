@@ -554,24 +554,28 @@ function wireDelete() {
 /* ========================================================================
    Navegação entre telas
    ======================================================================== */
+const VIEWS = { clientes: ["#view-clients", "Clientes"], importacao: ["#view-import", "Importação"],
+  configuracoes: ["#view-config", "Configurações"] };
+
 function showView(name) {
+  if (!VIEWS[name]) name = "clientes";
   const settings = name === "configuracoes";
-  $("#view-clients").hidden = settings;
-  $("#view-config").hidden = !settings;
+  for (const [k, [sel]] of Object.entries(VIEWS)) $(sel).hidden = k !== name;
   $$(".nav-item").forEach((a) => {
-    const on = a.dataset.view === (settings ? "configuracoes" : "clientes");
+    const on = a.dataset.view === name;
     a.classList.toggle("active", on);
     if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   });
-  document.title = settings ? "Configurações" : "Clientes";
-  if ($("#topbar-page")) $("#topbar-page").textContent = settings ? "Configurações" : "Clientes";
+  document.title = VIEWS[name][1];
+  if ($("#topbar-page")) $("#topbar-page").textContent = VIEWS[name][1];
+  if (name === "importacao" && window.abrirTelaImportacao) window.abrirTelaImportacao();
   if (settings) {
     loadConfigs(); loadCurva();
     if (window.loadFonteValor) window.loadFonteValor();
     if (window.loadRegioes) window.loadRegioes();
   }
 }
-const routeFromHash = () => showView(location.hash === "#configuracoes" ? "configuracoes" : "clientes");
+const routeFromHash = () => showView(location.hash.replace("#", "") || "clientes");
 
 /* ========================================================================
    Importação de planilhas (clientes + contratos)
@@ -687,8 +691,6 @@ function renderStepFile() {
   const any = sides().length > 0;
   $("#import-body").innerHTML = `${messageHtml()}
     <p style="margin:0 0 14px">Selecione as duas planilhas, <b>sem precisar juntá-las</b>. Cada uma pode ser Excel (.xlsx) ou CSV. Se houver um mapeamento padrão salvo, as colunas são reconhecidas automaticamente.</p>
-    <label class="check"><input type="checkbox" id="unica" ${imp.unica ? "checked" : ""}>
-      <span>Esta planilha tem clientes e contratos juntos (planilha única)<small>Usa o mesmo arquivo como clientes e como contratos. Sem coluna de número do contrato, só os clientes são importados.</small></span></label>
     <div class="drops">${dropHtml("clientes")}${dropHtml("contratos")}</div>
     ${any ? optionsHtml() : ""}
     <p class="help">Modelos de planilha: <a href="/api/importacao/modelo.csv">clientes</a> · <a href="/api/importacao/modelo.csv?tipo=contratos">contratos</a>.
@@ -1088,9 +1090,15 @@ function renderStepReview() {
     if (e.target.id === "dl-incons") downloadInconsistencies();
   };
 
-  const canConfirm = r.clientes_novos + r.clientes_atualizados + r.contratos_novos + r.contratos_atualizados > 0;
+  const duas = !!imp.clientes && !!imp.contratos && !imp.unica;
+  const bloq = r.bloqueios || [];
+  const canConfirm = duas && !bloq.length;
+  if (bloq.length) {
+    $("#import-body").insertAdjacentHTML("afterbegin", `<div class="notice imp-bloqueio"><b>A importação não pode ser confirmada:</b>
+      <ul>${bloq.map((b) => `<li>${esc(b.mensagem)}</li>`).join("")}</ul></div>`);
+  }
   foot(`<button type="button" class="btn" id="back">Voltar</button><span class="spacer"></span>
-    <span class="muted">${canConfirm ? "Nada é gravado até você confirmar" : "Nada a importar"}</span>
+    <span class="muted">${canConfirm ? "Nada é gravado até você confirmar" : (duas ? "Corrija os bloqueios para importar" : "Envie as duas planilhas (clientes e contratos)")}</span>
     <button type="button" class="btn btn-primary" id="confirm" ${canConfirm ? "" : "disabled"}>Confirmar importação</button>`);
   $("#back").onclick = () => { imp.step = 2; imp.message = ""; renderImport(); };
   $("#confirm").onclick = confirmImport;

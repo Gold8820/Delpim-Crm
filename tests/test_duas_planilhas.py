@@ -35,14 +35,19 @@ def clientes_xlsx(extra=()):
     ])
 
 
-def contratos_xlsx(extra=(), rows=None):
+ORFAO = ["98.765.432/0001-98", "C-900", "Plano X", "Ativo", "01/05/2026", 10, 0]  # CNPJ válido, cliente inexistente
+
+
+def contratos_xlsx(extra=(), rows=None, orfao=False):
+    """Planilha de contratos padrão. Sem órfão (contrato sem cliente), pois ele bloqueia a confirmação; com
+    `orfao=True` o contrato C-900 (CNPJ inexistente) entra antes da linha repetida (linha 6 da planilha)."""
     base = rows if rows is not None else [
         [CNPJ_A, "C-100", "Plano A", "Ativo", "01/01/2026", 600, 5000],          # sem pontuação
         ["11.222.333/0001-81", "C-101", "Plano B", "Ativo", "15/02/2026", 500, 3000],  # com pontuação
         [CNPJ_B, "C-200", "Plano A", "Ativo", "01/03/2026", 150, 900],
         ["45.997.418/0001-53", "C-300", "Plano C", "Ativo", "01/04/2026", 100, 99999],
-        ["99.999.999/0001-99", "C-900", "Plano X", "Ativo", "01/05/2026", 10, 0],  # cliente inexistente
-        [CNPJ_A, "C-100", "Plano A", "Ativo", "01/01/2026", 600, 5000],          # repetido
+        *([ORFAO] if orfao else []),
+        [CNPJ_A, "C-100", "Plano A", "Ativo", "01/01/2026", 600, 5000],          # repetido (não bloqueia)
     ]
     return xlsx([H_CON, *base, *extra])
 
@@ -75,6 +80,24 @@ def importar(client, cli_bytes=None, con_bytes=None, confirm=True, **kw):
     done = client.post("/api/importacao/confirmar", json=body)
     assert done.status_code == 200, done.json
     return prev, done
+
+
+def importar_recusado(client, cli_bytes, con_bytes, **kw):
+    """Como `importar`, mas a prévia aponta bloqueios e a confirmação é recusada (400, nada gravado)."""
+    prev = importar(client, cli_bytes, con_bytes, confirm=False, **dict(kw))
+    assert prev.status_code == 200, prev.json
+    assert prev.json["resumo"]["pode_confirmar"] is False and prev.json["resumo"]["bloqueios"]
+    cli = up(client, cli_bytes, "clientes.xlsx", "clientes")
+    con = up(client, con_bytes, "contratos.xlsx", "contratos")
+    body = payload(cli, con, chave=kw.pop("chave", None) or con.get("chave") or "cnpj", **kw)
+    done = client.post("/api/importacao/confirmar", json=body)
+    assert done.status_code == 400, done.json
+    assert "Nada foi gravado" in done.json["erro"]
+    return prev, done
+
+
+def tipos_bloqueio(res):
+    return {b["tipo"] for b in res.json["bloqueios"]}
 
 
 def lista(client, **params):
@@ -110,8 +133,9 @@ def test_parcela_futuro_nunca_e_sugerida_como_valor_mensal(client):
 def test_relaciona_contratos_sem_duplicar_clientes(client, app, consulta):
     prev, done = importar(client, clientes_xlsx(), contratos_xlsx())
     r = prev.json["resumo"]
-    assert (r["clientes_lidos"], r["contratos_lidos"]) == (4, 6)
-    assert (r["contratos_relacionados"], r["contratos_sem_cliente"], r["clientes_sem_contrato"]) == (4, 1, 1)
+    assert (r["clientes_lidos"], r["contratos_lidos"]) == (4, 5)
+    assert (r["contratos_relacionados"], r["contratos_sem_cliente"], r["clientes_sem_contrato"]) == (4, 0, 1)
+    assert r["pode_confirmar"] is True and r["bloqueios"] == []   # repetido e cliente sem contrato não bloqueiam
     assert (r["duplicados"], r["invalidos"]) == (1, 0)
     assert (r["clientes_novos"], r["contratos_novos"]) == (4, 4)
     assert contar(consulta, "clientes") == 4 and contar(consulta, "contratos") == 4
@@ -129,24 +153,33 @@ def test_valor_parcela_futuro_nao_entra_na_classificacao(client):
     assert por_codigo(client)["3"]["classificacao"] == "C"   # parcela futura era R$ 99.999
 
 
-def test_inconsistencias_listadas_e_exportadas(client):
-    prev = importar(client, clientes_xlsx(), contratos_xlsx(), confirm=False)
+def test_inconsistencias_listadas_e_exportadas(client, app, consulta):
+    prev, done = importar_recusado(client, clientes_xlsx(), contratos_xlsx(orfao=True))
+    assert prev.json["resumo"]["contratos_sem_cliente"] == 1
+    # o contrato sem cliente bloqueia a confirmação; o repetido não
+    assert tipos_bloqueio(done) == {"contratos_sem_cliente"}
+    assert {b["tipo"] for b in prev.json["resumo"]["bloqueios"]} == {"contratos_sem_cliente"}
+    assert contar(consulta, "clientes") == 0 and contar(consulta, "contratos") == 0
     tipos = {(i["planilha"], i["tipo"]): i for i in prev.json["inconsistencias"]}
     sem = tipos[("contratos", "sem_cliente")]
-    assert sem["identificacao"] == "C-900" and sem["linha"] == 6 and "99.999.999/0001-99" in sem["motivo"]
+    assert sem["identificacao"] == "C-900" and sem["linha"] == 6 and "98.765.432/0001-98" in sem["motivo"]
     assert tipos[("contratos", "duplicado")]["linha"] == 7
     assert tipos[("clientes", "cliente_sem_contrato")]["nome"] == "Sem Contrato SA"
     cli = up(client, clientes_xlsx(), "c.xlsx", "clientes")
-    con = up(client, contratos_xlsx(), "k.xlsx", "contratos")
+    con = up(client, contratos_xlsx(orfao=True), "k.xlsx", "contratos")
     res = client.post("/api/importacao/inconsistencias.csv", json=payload(cli, con))
     texto = res.get_data(as_text=True)
-    assert "C-900" in texto and "Sem Contrato SA" in texto and "Documento Cliente: 99.999.999/0001-99" in texto
+    assert "C-900" in texto and "Sem Contrato SA" in texto and "Documento Cliente: 98.765.432/0001-98" in texto
 
 
-def test_relaciona_por_codigo_do_cliente(client):
-    con = xlsx([["Código do Cliente", "Número do Contrato", "Valor Mensal"], [1, "A1", 450], ["1", "A2", 100], [99, "A3", 5]])
-    prev, _ = importar(client, clientes_xlsx(), con)
+def test_relaciona_por_codigo_do_cliente(client, app, consulta):
+    cab = ["Código do Cliente", "Número do Contrato", "Valor Mensal"]
+    # código 99 não existe: a prévia aponta o contrato sem cliente e a confirmação é recusada
+    prev, done = importar_recusado(client, clientes_xlsx(), xlsx([cab, [1, "A1", 450], ["1", "A2", 100], [99, "A3", 5]]))
     assert prev.json["resumo"]["contratos_relacionados"] == 2 and prev.json["resumo"]["contratos_sem_cliente"] == 1
+    assert tipos_bloqueio(done) == {"contratos_sem_cliente"} and contar(consulta, "contratos") == 0
+    prev, _ = importar(client, clientes_xlsx(), xlsx([cab, [1, "A1", 450], ["1", "A2", 100]]))
+    assert prev.json["resumo"]["contratos_relacionados"] == 2 and prev.json["resumo"]["contratos_sem_cliente"] == 0
     assert por_codigo(client)["1"]["valor_centavos"] == 55000
 
 
@@ -157,19 +190,34 @@ def test_cnpj_do_excel_sem_zero_a_esquerda_ainda_relaciona(client):
 
 
 def test_somente_contratos_usa_clientes_ja_cadastrados(client, app, consulta):
-    importar(client, clientes_xlsx(), None)
-    assert contar(consulta, "contratos") == 0
-    prev, _ = importar(client, None, contratos_xlsx())
+    # 1ª importação: os 4 clientes, com um único contrato (do cliente 4)
+    importar(client, clientes_xlsx(), contratos_xlsx(rows=[[CNPJ_D, "C-400", "Plano D", "Ativo", "01/01/2026", 50, None]]))
+    assert contar(consulta, "clientes") == 4 and contar(consulta, "contratos") == 1
+    # somente a planilha de contratos não pode mais ser confirmada
+    con = up(client, contratos_xlsx(), "contratos.xlsx", "contratos")
+    so_contratos = client.post("/api/importacao/confirmar", json=payload(None, con))
+    assert so_contratos.status_code == 400 and "planilha de clientes" in so_contratos.json["erro"]
+    assert contar(consulta, "contratos") == 1
+    # 2ª importação: a planilha de clientes traz só o cliente 4; os contratos dos clientes 1-3 se ligam aos já cadastrados
+    so_cliente_4 = xlsx([H_CLI, [4, "Sem Contrato SA", CNPJ_D, "Natal", "RN", None, None]])
+    prev, _ = importar(client, so_cliente_4, contratos_xlsx())
     assert prev.json["resumo"]["contratos_relacionados"] == 4 and prev.json["resumo"]["clientes_novos"] == 0
     assert contar(consulta, "clientes") == 4 and por_codigo(client)["1"]["classificacao"] == "A+"
 
 
 def test_cliente_da_planilha_rejeitado_explica_contrato(client):
+    # relacionado pelo código: o documento "123" inválido rejeita o cliente, e o contrato explica o motivo
+    # (pelo CNPJ, um documento inválido já é rejeitado no próprio contrato, sem procurar o cliente)
     cli = xlsx([H_CLI, [1, "Ruim", "123", None, None, None, None]])
-    con = xlsx([H_CON, ["123", "K1", None, None, None, 10, None]])
-    prev = importar(client, cli, con, confirm=False)
+    con = xlsx([["Código do Cliente", "Número do Contrato", "Valor Mensal"], [1, "K1", 10]])
+    prev = importar(client, cli, con, confirm=False, chave="codigo")
     erros = [i["motivo"] for i in prev.json["inconsistencias"] if i["planilha"] == "contratos"]
     assert erros and "rejeitado na planilha de clientes" in erros[0]
+    assert "contratos_sem_cliente" in {b["tipo"] for b in prev.json["resumo"]["bloqueios"]}
+    # pelo CNPJ, o mesmo documento inválido no contrato é apontado como CPF/CNPJ inválido
+    prev = importar(client, cli, xlsx([H_CON, ["123", "K1", None, None, None, 10, None]]), confirm=False)
+    erros = [i for i in prev.json["inconsistencias"] if i["planilha"] == "contratos"]
+    assert erros and erros[0]["tipo"] == "invalido" and "CPF/CNPJ do cliente inválido" in erros[0]["motivo"]
 
 
 # ----------------------------------------------------------------------------- semanas seguintes
@@ -191,13 +239,13 @@ def test_importacao_semanal_nao_duplica_e_substitui_totais(client, app, consulta
 
 def test_contrato_novo_soma_aos_existentes_do_cliente(client):
     importar(client, clientes_xlsx(), contratos_xlsx())
-    importar(client, None, contratos_xlsx(rows=[[CNPJ_A, "C-102", "Plano C", "Ativo", "01/06/2026", 300, None]]))
+    importar(client, clientes_xlsx(), contratos_xlsx(rows=[[CNPJ_A, "C-102", "Plano C", "Ativo", "01/06/2026", 300, None]]))
     assert por_codigo(client)["1"]["valor_centavos"] == 140000   # C-100 600 + C-101 500 + C-102 300
 
 
 def test_celulas_vazias_nao_apagam_dados_do_contrato(client):
     importar(client, clientes_xlsx(), contratos_xlsx())
-    importar(client, None, contratos_xlsx(rows=[[CNPJ_A, "C-100", None, None, None, 600, None]]))
+    importar(client, clientes_xlsx(), contratos_xlsx(rows=[[CNPJ_A, "C-100", None, None, None, 600, None]]))
     detalhe = client.get(f"/api/clientes/{por_codigo(client)['1']['id']}").json
     c100 = next(c for c in detalhe["contratos"] if c["numero"] == "C-100")
     assert c100["produto"] == "Plano A" and c100["situacao"] == "Ativo" and c100["data_inicio"] == "2026-01-01"
@@ -206,7 +254,7 @@ def test_celulas_vazias_nao_apagam_dados_do_contrato(client):
 
 def test_substituir_vazios_so_quando_o_usuario_escolhe(client):
     importar(client, clientes_xlsx(), contratos_xlsx())
-    importar(client, None, contratos_xlsx(rows=[[CNPJ_A, "C-100", None, None, None, 600, None]]), substituir=True)
+    importar(client, clientes_xlsx(), contratos_xlsx(rows=[[CNPJ_A, "C-100", None, None, None, 600, None]]), substituir=True)
     detalhe = client.get(f"/api/clientes/{por_codigo(client)['1']['id']}").json
     assert next(c for c in detalhe["contratos"] if c["numero"] == "C-100")["produto"] is None
 
@@ -261,7 +309,7 @@ def test_sem_valor_mensal_associado_importa_contratos_e_avisa(client, app, consu
 
 # ----------------------------------------------------------------------------- invalidos e conflitos
 
-def test_contratos_invalidos_e_conflitos(client):
+def test_contratos_invalidos_e_conflitos(client, app, consulta):
     con = xlsx([H_CON,
                 [CNPJ_A, None, "P", "Ativo", None, 10, None],              # sem número
                 [CNPJ_A, "K2", "P", "Ativo", "31/02/2026", 10, None],      # data inexistente
@@ -269,17 +317,23 @@ def test_contratos_invalidos_e_conflitos(client):
                 [CNPJ_A, "K4", "P", "Ativo", None, 10, None],
                 [CNPJ_B, "K4", "P", "Ativo", None, 10, None],              # mesmo contrato, outro cliente
                 [None, "K5", "P", "Ativo", None, 10, None]])               # sem documento
-    prev, _ = importar(client, clientes_xlsx(), con)
+    prev, done = importar_recusado(client, clientes_xlsx(), con)
     r = prev.json["resumo"]
     assert r["contratos_relacionados"] == 1 and r["invalidos"] == 5
     assert {i["tipo"] for i in prev.json["inconsistencias"] if i["planilha"] == "contratos"} == {"invalido", "conflito"}
+    assert tipos_bloqueio(done) == {"contratos_invalido", "contratos_conflito"}
+    assert contar(consulta, "clientes") == 0 and contar(consulta, "contratos") == 0
 
 
-def test_contrato_ja_cadastrado_para_outro_cliente_e_rejeitado(client):
+def test_contrato_ja_cadastrado_para_outro_cliente_e_rejeitado(client, app, consulta):
     importar(client, clientes_xlsx(), contratos_xlsx())
-    prev = importar(client, None, contratos_xlsx(rows=[[CNPJ_B, "C-100", None, None, None, 10, None]]), confirm=False)
+    prev, done = importar_recusado(client, clientes_xlsx(), contratos_xlsx(rows=[[CNPJ_B, "C-100", None, None, None, 10, None]]))
     assert prev.json["resumo"]["invalidos"] == 1 and prev.json["resumo"]["contratos_relacionados"] == 0
-    assert "outro cliente" in prev.json["inconsistencias"][0]["motivo"]
+    erros = [i for i in prev.json["inconsistencias"] if i["planilha"] == "contratos"]
+    assert "outro cliente" in erros[0]["motivo"]
+    assert tipos_bloqueio(done) & {"contratos_invalido", "contratos_conflito"}
+    c = por_codigo(client)
+    assert contar(consulta, "contratos") == 4 and c["1"]["valor_centavos"] == 110000 and c["2"]["valor_centavos"] == 15000
 
 
 def test_segmento_e_vendedor_dos_contratos_nao_sobrescrevem_a_planilha_de_clientes(client):
@@ -297,7 +351,7 @@ def test_valor_da_planilha_de_clientes_e_ignorado_quando_ha_contratos(client):
     cli = up(client, cli_bytes, "c.xlsx", "clientes")
     assert cli["mapeamento"]["valor"] == 7
     con = up(client, xlsx([H_CON, [CNPJ_A, "K1", None, None, None, 150, None]]), "k.xlsx", "contratos")
-    client.post("/api/importacao/confirmar", json=payload(cli, con, mes="2026-11"))
+    assert client.post("/api/importacao/confirmar", json=payload(cli, con, mes="2026-11")).status_code == 200
     assert por_codigo(client)["1"]["valor_centavos"] == 15000
 
 

@@ -15,6 +15,7 @@ FAIXAS_INICIAIS = [
     {"classificacao": "C", "minimo_centavos": 0, "maximo_centavos": 17_999},
 ]
 from clientes.validation import parse_cnpj, parse_money, parse_month
+from apoio_importacao import confirmar_com_contratos
 
 # CNPJs válidos (dígitos verificadores corretos) usados apenas nos testes.
 CNPJ_A = "11222333000181"
@@ -55,7 +56,8 @@ def run_import(client, content, name, mapping=None, mes="2026-11", substituir=Fa
     if not confirm:
         return prev
     assert prev.status_code == 200, prev.json
-    done = client.post("/api/importacao/confirmar", json=body)
+    # a confirmação exige as duas planilhas: vai junto uma planilha de contratos mínima (sem valores)
+    done = confirmar_com_contratos(client, body, prev.json["linhas"], esperado=None)
     return prev, done
 
 
@@ -244,26 +246,31 @@ def test_importacao_excel_com_colunas_de_nomes_diferentes(client):
     r = prev.json["resumo"]
     assert (r["clientes_novos"], r["clientes_atualizados"], r["linhas_rejeitadas"]) == (3, 0, 0)
     assert done.status_code == 200 and done.json["clientes_novos"] == 3
+    # valores lidos da planilha de clientes (prévia de uma planilha só)
+    pv = {l["codigo"]: l for l in prev.json["linhas"]}
+    assert pv["101"]["classificacao"] == "A+" and pv["101"]["valor_centavos"] == 125050
+    assert pv["102"]["classificacao"] == "A" and pv["103"]["classificacao"] == "C"
     por_codigo = {c["codigo"]: c for c in listar(client, mes="2026-11")["clientes"]}
-    assert por_codigo["101"]["classificacao"] == "A+" and por_codigo["101"]["valor_centavos"] == 125050
-    assert por_codigo["102"]["estado"] == "PE" and por_codigo["102"]["classificacao"] == "A"
-    assert por_codigo["103"]["classificacao"] == "C" and por_codigo["103"]["nome"] == "Gama SA"
+    assert por_codigo["102"]["estado"] == "PE" and por_codigo["103"]["nome"] == "Gama SA"
+    # na confirmação (com a planilha de contratos) o valor vem só dos contratos: a de contratos não tem valor
+    assert por_codigo["101"]["valor_centavos"] is None and por_codigo["101"]["classificacao"] is None
 
 
 def test_importacao_csv_ponto_e_virgula_e_cp1252(client):
     texto = "Código;Nome;CNPJ;Cidade;Valor\n201;Café São João;;São Paulo;\"1.000,00\"\n202;Bar do Zé;;Niterói;399,99\n"
     prev, done = run_import(client, texto.encode("cp1252"), "clientes.csv")
     assert prev.json["resumo"]["clientes_novos"] == 2
+    pv = {l["codigo"]: l for l in prev.json["linhas"]}
+    assert pv["201"]["classificacao"] == "A+" and pv["202"]["classificacao"] == "B"
     por = {c["codigo"]: c for c in listar(client, mes="2026-11")["clientes"]}
-    assert por["201"]["nome"] == "Café São João" and por["201"]["classificacao"] == "A+"
-    assert por["202"]["classificacao"] == "B" and por["202"]["cidade"] == "Niterói"
+    assert por["201"]["nome"] == "Café São João" and por["202"]["cidade"] == "Niterói"
 
 
 def test_importacao_csv_utf8_virgula(client):
     texto = "codigo,razao_social,valor\n301,Empresa X,\"400,00\"\n"
-    prev, _ = run_import(client, texto.encode("utf-8-sig"), "a.csv")
-    assert prev.json["resumo"]["clientes_novos"] == 1
-    assert listar(client, mes="2026-11")["clientes"][0]["classificacao"] == "A"
+    prev, done = run_import(client, texto.encode("utf-8-sig"), "a.csv")
+    assert prev.json["resumo"]["clientes_novos"] == 1 and prev.json["linhas"][0]["classificacao"] == "A"
+    assert done.status_code == 200 and listar(client)["clientes"][0]["razao_social"] == "Empresa X"
 
 
 def test_mapeamento_manual_de_colunas(client):
@@ -290,17 +297,19 @@ def test_linhas_invalidas_sao_rejeitadas_com_motivo(client):
         [1, "Boa", "Boa", CNPJ_A, "X", "SP", None, None, 100],
         [2, "CNPJ ruim", None, "123", None, None, None, None, 100],
         [3, "Valor ruim", None, None, None, None, None, None, "abc"],
-        [None, "Sem código", None, None, None, None, None, None, 100],
+        [None, "Sem código", None, None, None, None, None, None, 100],   # sem CPF/CNPJ e sem código: pelo nome
         [5, "UF ruim", None, None, None, "ZZ", None, None, 100],
         [6, None, None, None, None, None, None, None, 100],  # sem nome
     ])
     prev, done = run_import(client, conteudo, "r.xlsx")
     r = prev.json["resumo"]
-    assert (r["clientes_novos"], r["linhas_rejeitadas"]) == (1, 5)
+    assert (r["clientes_novos"], r["linhas_rejeitadas"], r["clientes_sem_documento"]) == (2, 4, 1)
     motivos = {l["linha"]: " ".join(l["erros"]) for l in prev.json["linhas"] if l["status"] == "rejeitado"}
-    assert "CNPJ" in motivos[3] and "Valor" in motivos[4] and "código" in motivos[5].lower()
+    assert "CNPJ" in motivos[3] and "Valor" in motivos[4] and 5 not in motivos
     assert "Estado" in motivos[6] and "nome" in motivos[7].lower()
-    assert listar(client)["total_geral"] == 1
+    # na confirmação o valor da planilha de clientes é ignorado (vem dos contratos): "Valor ruim" é gravado
+    assert done.status_code == 200 and done.json["clientes_novos"] == 3
+    assert {c["codigo"][:3] for c in listar(client)["clientes"]} == {"1", "3", "SD-"}
 
 
 def test_csv_de_rejeitadas(client):
@@ -316,10 +325,12 @@ def test_duplicidade_por_codigo_atualiza_sem_duplicar(client):
     prev, done = run_import(client, conteudo, "d.xlsx")
     assert prev.json["resumo"]["clientes_novos"] == 0 and prev.json["resumo"]["clientes_atualizados"] == 1
     assert done.json["clientes_atualizados"] == 1
+    assert prev.json["linhas"][0]["valor_centavos"] == 25000
     lista = listar(client, mes="2026-11")
     assert lista["total_geral"] == 1
     c = lista["clientes"][0]
-    assert c["razao_social"] == "Nova Razão" and c["valor_centavos"] == 25000
+    assert c["razao_social"] == "Nova Razão"
+    assert c["valor_centavos"] == 10000   # valor só vem dos contratos (a planilha de contratos não tem valor)
     assert c["cidade"] == "Natal"  # coluna não mapeada: preservada
 
 
@@ -328,17 +339,18 @@ def test_duplicidade_por_cnpj_com_codigo_diferente_mantem_cadastro(client):
     conteudo = xlsx_bytes([["Código", "CNPJ", "Valor"], ["X99", CNPJ_A, 800]])
     prev, _ = run_import(client, conteudo, "d.xlsx")
     assert prev.json["resumo"]["clientes_atualizados"] == 1 and prev.json["linhas"][0]["avisos"]
+    assert prev.json["linhas"][0]["classificacao"] == "A"
     lista = listar(client, mes="2026-11")
     assert lista["total_geral"] == 1 and lista["clientes"][0]["codigo"] == "7"
-    assert lista["clientes"][0]["classificacao"] == "A"
 
 
 def test_conflito_codigo_de_um_cliente_e_cnpj_de_outro(client):
     novo(client, codigo="1", cnpj=CNPJ_A)
     novo(client, codigo="2", cnpj=CNPJ_B)
     conteudo = xlsx_bytes([["Código", "CNPJ"], ["1", CNPJ_B]])
-    prev, _ = run_import(client, conteudo, "c.xlsx")
+    prev = run_import(client, conteudo, "c.xlsx", confirm=False)
     assert prev.json["resumo"]["linhas_rejeitadas"] == 1
+    assert any(b["tipo"] == "clientes_conflito" for b in prev.json["resumo"]["bloqueios"])
 
 
 def test_celulas_vazias_preservam_dados_por_padrao(client):
@@ -356,13 +368,15 @@ def test_celulas_vazias_substituem_quando_usuario_escolhe(client):
     assert listar(client)["clientes"][0]["cidade"] is None
 
 
-def test_planilha_diaria_substitui_total_acumulado_do_mes(client):
-    novo(client, codigo="7", razao_social="Empresa")
-    for total in (300, 520, 520):  # três dias seguidos: acumulado crescente e repetido
-        conteudo = xlsx_bytes([["Código", "Valor total pago no mês"], [7, total]])
-        run_import(client, conteudo, "dia.xlsx")
+def test_valor_da_planilha_de_clientes_so_aparece_na_previa(client):
+    # Com a planilha de contratos (obrigatória na confirmação), o valor do mês vem só dos contratos. O valor da
+    # planilha de clientes aparece na prévia daquela planilha, mas não é gravado.
+    novo(client, codigo="7", razao_social="Empresa", valor="300", mes="2026-11")
+    conteudo = xlsx_bytes([["Código", "Valor total pago no mês"], [7, 520]])
+    prev, done = run_import(client, conteudo, "dia.xlsx")
+    assert prev.json["linhas"][0]["valor_centavos"] == 52000 and done.status_code == 200
     c = listar(client, mes="2026-11")["clientes"][0]
-    assert c["valor_centavos"] == 52000 and c["classificacao"] == "A"  # 520, e não 1.340
+    assert c["valor_centavos"] == 30000 and c["classificacao"] == "B"
 
 
 def test_importacao_com_coluna_de_mes_mantem_historico(client):
@@ -371,19 +385,16 @@ def test_importacao_com_coluna_de_mes_mantem_historico(client):
         [1, "Hist", "10/2026", 100],
         [1, "Hist", "11/2026", 1500],
     ])
-    prev, done = run_import(client, conteudo, "h.xlsx")
+    prev = run_import(client, conteudo, "h.xlsx", confirm=False)
     assert prev.json["resumo"]["clientes_novos"] == 1 and prev.json["resumo"]["linhas_rejeitadas"] == 0
-    assert done.json["pagamentos_gravados"] == 2
-    assert listar(client, mes="2026-10")["clientes"][0]["classificacao"] == "C"
-    assert listar(client, mes="2026-11")["clientes"][0]["classificacao"] == "A+"
-    assert listar(client)["total_geral"] == 1
+    assert prev.json["resumo"]["pagamentos_novos"] == 2
 
 
 def test_repeticao_no_mesmo_mes_dentro_da_planilha_e_rejeitada(client):
     conteudo = xlsx_bytes([["Código", "Razão social", "Valor"], [1, "X", 100], [1, "X", 200]])
-    prev, _ = run_import(client, conteudo, "r.xlsx")
+    prev = run_import(client, conteudo, "r.xlsx", confirm=False)
     assert prev.json["resumo"]["clientes_novos"] == 1 and prev.json["resumo"]["linhas_rejeitadas"] == 1
-    assert listar(client, mes="2026-11")["clientes"][0]["valor_centavos"] == 10000  # mantém a primeira
+    assert prev.json["linhas"][0]["valor_centavos"] == 10000  # mantém a primeira
 
 
 def test_valor_vazio_na_planilha_nao_apaga_nem_classifica(client):

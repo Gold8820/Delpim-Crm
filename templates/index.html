@@ -18,6 +18,7 @@
       <nav>
         <span class="nav-section">Comercial</span>
         <a class="nav-item active" href="#clientes" data-view="clientes"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg><span>Clientes</span></a>
+        <a class="nav-item" href="#importacao" data-view="importacao"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg><span>Importação</span></a>
         <span class="nav-section">Administração</span>
         <a class="nav-item" href="#configuracoes" data-view="configuracoes"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span>Configurações</span></a>
       </nav>
@@ -138,6 +139,18 @@
         </footer>
       </section>
       </div>
+
+      <section id="view-import" hidden>
+        <header class="page-header">
+          <div>
+            <h1>Importação de clientes e contratos</h1>
+            <p class="muted">Envie a planilha de clientes e a planilha de contratos (as duas são obrigatórias). Os contratos são
+              relacionados aos clientes pelo CPF/CNPJ e a importação só é liberada sem nenhum contrato sem cliente.
+              O cadastro manual continua na tela Clientes.</p>
+          </div>
+        </header>
+        <div id="import-tela"></div>
+      </section>
 
       <section id="view-config" hidden>
         <header class="page-header">
@@ -327,7 +340,6 @@
     <footer class="modal-foot" id="import-foot"></footer>
   </dialog>
 
-  <!-- Importação automática: clientes e depois contratos -->
   <dialog id="dlg-vendedor" class="modal modal-sm">
     <header class="modal-head">
       <h2>Atribuir vendedor aos clientes filtrados</h2>
@@ -342,15 +354,6 @@
       <button type="button" class="btn" data-close>Cancelar</button>
       <button type="button" class="btn btn-primary" id="vend-aplicar">Aplicar</button>
     </footer>
-  </dialog>
-
-  <dialog id="dlg-auto" class="modal modal-lg">
-    <header class="modal-head">
-      <h2>Importar planilhas</h2>
-      <button type="button" class="icon-btn" data-close aria-label="Fechar">&times;</button>
-    </header>
-    <div class="modal-body" id="auto-body"></div>
-    <footer class="modal-foot" id="auto-foot"></footer>
   </dialog>
 
   <div class="toasts" id="toasts" aria-live="polite"></div>

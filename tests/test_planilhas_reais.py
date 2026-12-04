@@ -54,16 +54,16 @@ def enviar(client, lido, papel, lote=1500):
     return res.json
 
 
-def etapa(client, lido, papel):
-    up = enviar(client, lido, papel)
-    corpo = {papel: {"token": up["token"], "planilha": up["planilha"], "mapeamento": up["mapeamento"]},
-             "mes_padrao": "2026-11", f"arquivo_{papel}": lido["arquivo"]}
-    if papel == "contratos":
-        corpo["chave"] = up["chave"]
+def importar(client, cli, con):
+    """As duas planilhas juntas, como a tela: envio, prévia (validação) e confirmação."""
+    up_c, up_k = enviar(client, cli, "clientes"), enviar(client, con, "contratos")
+    lado = lambda up: {"token": up["token"], "planilha": up["planilha"], "mapeamento": up["mapeamento"]}
+    corpo = {"clientes": lado(up_c), "contratos": lado(up_k), "chave": up_k["chave"], "mes_padrao": "2026-11",
+             "arquivo_clientes": cli["arquivo"], "arquivo_contratos": con["arquivo"]}
     previa = client.post("/api/importacao/previa", json=corpo).json
     feito = client.post("/api/importacao/confirmar", json=corpo)
     assert feito.status_code == 200, feito.json
-    return up, previa, feito.json
+    return up_c, up_k, previa, feito.json
 
 
 def test_planilhas_reais_identificadas_automaticamente(client):
@@ -74,15 +74,21 @@ def test_planilhas_reais_identificadas_automaticamente(client):
     assert {a["nome"]: a["papel"] for a in res} == {CONTRATOS.name: "contratos", CLIENTES.name: "clientes"}
 
 
-def test_planilhas_reais_importadas_em_duas_etapas(client, consulta):
+def test_planilhas_reais_importadas_juntas(client, consulta):
     cli, con = ler(CLIENTES), ler(CONTRATOS)
-    up_c, prev_c, feito_c = etapa(client, cli, "clientes")
-    up_k, prev_k, feito_k = etapa(client, con, "contratos")
+    up_c, up_k, prev, feito = importar(client, cli, con)
+    prev_c = prev_k = prev
+    feito_c = feito_k = feito
     assert up_c["colunas_desconhecidas"] == [] and up_k["colunas_desconhecidas"] == []
 
     rc, rk = prev_c["resumo"], prev_k["resumo"]
+    # validação: todos os contratos encontram o cliente; nada bloqueia
+    assert rk["bloqueios"] == [] and rk["pode_confirmar"] is True and rk["contratos_sem_cliente"] == 0
+    # clientes sem CPF/CNPJ (escritórios de contabilidade): cadastrados pelo nome, sem rejeição
+    assert rc["clientes_sem_documento"] > 0 and not any(
+        "Informe o código ou o CNPJ" in " ".join(l["erros"]) for l in prev_c["linhas"])
     tipos = {}
-    for i in prev_c["inconsistencias"] + prev_k["inconsistencias"]:
+    for i in prev["inconsistencias"]:
         tipos[(i["planilha"], i["tipo"])] = tipos.get((i["planilha"], i["tipo"]), 0) + 1
     print("\nCLIENTES  processados=%d novos=%d atualizados=%d sem_alteracao=%d erros=%d" % (
         rc["clientes_lidos"], feito_c["clientes_novos"], feito_c["clientes_atualizados"],
@@ -138,8 +144,8 @@ def test_planilhas_reais_importadas_em_duas_etapas(client, consulta):
 
     # reimportação idêntica: nada novo, nada duplicado
     antes = [consulta(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ("clientes", "contratos", "contrato_valores")]
-    _, _, again_c = etapa(client, cli, "clientes")
-    _, _, again_k = etapa(client, con, "contratos")
+    _, _, _, again_c = importar(client, cli, con)
+    again_k = again_c
     depois = [consulta(f"SELECT COUNT(*) FROM {t}")[0][0] for t in ("clientes", "contratos", "contrato_valores")]
     assert depois == antes
     assert again_c["clientes_novos"] == 0 and again_k["contratos_novos"] == 0

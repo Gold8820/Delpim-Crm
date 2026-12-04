@@ -7,6 +7,7 @@ na mesma planilha (por exemplo, uma linha por cliente/mês).
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import re
@@ -18,7 +19,7 @@ from types import SimpleNamespace
 
 from . import perfil
 from .classification import classify
-from .contracts import TIPOS, process as process_contracts
+from .contracts import BLOQUEANTES, TIPOS, process as process_contracts
 from .repository import (_json_obj, load_fonte_valor, find_by_cnpj, find_by_codigo, find_contract, insert_client, insert_contract,
                          load_faixas, now, update_client, update_contract, upsert_contract_value, upsert_payment)
 from .validation import (CLIENT_EXTRA_LABELS, CONTRACT_EXTRA_LABELS, extras_from, merge_extras, search_blob, CLIENT_FIELDS, CONTRACT_LABELS, FIELD_LABELS, display_name, format_cnpj,
@@ -622,6 +623,24 @@ def analyze(db, table: dict | None, mapping: dict | None, *, default_month: str 
             return None
         return ent_by_cnpj.get(cnpj) or (from_db(db_by_cnpj[cnpj]) if cnpj in db_by_cnpj else None)
 
+    # Clientes sem CPF/CNPJ e sem código: identificados pelo nome (código interno SD-xxxxxxxx, sempre o mesmo para o
+    # mesmo nome). Não criam outro cadastro quando já existe cliente COM documento e o mesmo nome (no banco ou na
+    # própria planilha).
+    nomes_com_documento: dict[str, str] = {}
+    for r in db_by_cnpj.values():
+        for k in ("razao_social", "nome_fantasia"):
+            if r.get(k):
+                nomes_com_documento.setdefault(slug(r[k]), display_name(r) or r[k])
+    if table is not None and mapped.get("cnpj") is not None:
+        for _, cells in table["rows"]:
+            idx = mapped["cnpj"]
+            if idx < len(cells) and key_cnpj(cells[idx]):
+                for k in ("razao_social", "nome_fantasia"):
+                    i = mapped.get(k)
+                    nome = to_text(cells[i]) if i is not None and i < len(cells) else ""
+                    if nome:
+                        nomes_com_documento.setdefault(slug(nome), nome)
+
     def db_payments(entity: _Entity) -> dict:
         nonlocal all_payments
         if entity._db_payments is None:
@@ -679,8 +698,29 @@ def analyze(db, table: dict | None, mapping: dict | None, *, default_month: str 
             reject("invalido", "Mês de referência não informado para o valor desta linha.")
             continue
         if not clean["codigo"] and not clean["cnpj"]:
-            reject("invalido", "Informe o código ou o CNPJ do cliente.")
-            continue
+            nome = clean["razao_social"] or clean["nome_fantasia"]
+            if not nome:
+                reject("invalido", "Informe o CPF/CNPJ, o código ou o nome do cliente.")
+                continue
+            chave_nome = slug(nome)
+            if chave_nome in nomes_com_documento:
+                row["status"] = "sem_alteracao"
+                motivo = (f"Linha sem CPF/CNPJ: já existe cliente com documento e o mesmo nome "
+                          f"(“{nomes_com_documento[chave_nome]}”); nenhum cadastro novo foi criado.")
+                row["avisos"].append(motivo)
+                out_rows.append(row)
+                incons.append({"planilha": "clientes", "linha": line, "tipo": "sem_documento",
+                               "tipo_rotulo": TIPOS["sem_documento"], "identificacao": "", "nome": row["nome"],
+                               "motivo": motivo, "conteudo": _content(table["header"], cells)})
+                continue
+            clean["codigo"] = codigo_sem_documento(nome)
+            row["codigo"] = clean["codigo"]
+            motivo = (f"Sem CPF/CNPJ na planilha: cliente identificado pelo nome, com o código interno "
+                      f"{clean['codigo']}.")
+            row["avisos"].append(motivo)
+            incons.append({"planilha": "clientes", "linha": line, "tipo": "sem_documento",
+                           "tipo_rotulo": TIPOS["sem_documento"], "identificacao": clean["codigo"],
+                           "nome": row["nome"], "motivo": motivo, "conteudo": _content(table["header"], cells)})
 
         by_code = find_code(clean["codigo"].lower() if clean["codigo"] else None)
         by_cnpj = find_cnpj(clean["cnpj"])
@@ -862,6 +902,10 @@ def analyze(db, table: dict | None, mapping: dict | None, *, default_month: str 
     for k in ("contratos_lidos", "contratos_relacionados", "contratos_sem_cliente", "contratos_rejeitados",
               "clientes_sem_contrato"):
         summary.setdefault(k, 0)
+    summary["clientes_sem_documento"] = sum(
+        1 for e in touched if str(e.values.get("codigo") or "").upper().startswith(PREFIXO_SEM_DOCUMENTO))
+    summary["bloqueios"] = bloqueios(incons, table is not None, contracts is not None, summary)
+    summary["pode_confirmar"] = not summary["bloqueios"]
 
     def limited(rows: list[dict]) -> tuple[list[dict], bool]:
         shown, others = [], 0
@@ -878,6 +922,43 @@ def analyze(db, table: dict | None, mapping: dict | None, *, default_month: str 
             "totais": totals[:MAX_PREVIEW_ROWS], "inconsistencias": incons[:MAX_PREVIEW_ROWS], "avisos": avisos,
             "truncado": cut_clients or cut_contracts or len(totals) > MAX_PREVIEW_ROWS or len(incons) > MAX_PREVIEW_ROWS,
             "_entidades": touched, "_inconsistencias": incons}
+
+
+PREFIXO_SEM_DOCUMENTO = "SD-"
+
+
+def codigo_sem_documento(nome: str) -> str:
+    """Código interno de um cliente sem CPF/CNPJ: sempre o mesmo para o mesmo nome (sem acentos, maiúsculas,
+    espaços ou pontuação), para que a próxima importação atualize o mesmo cadastro em vez de duplicar."""
+    return PREFIXO_SEM_DOCUMENTO + hashlib.sha1(slug(nome).encode()).hexdigest()[:8].upper()
+
+
+_TEXTO_BLOQUEIO = {
+    ("contratos", "sem_cliente"): "contrato(s) sem o cliente correspondente (CPF/CNPJ não encontrado entre os clientes)",
+    ("contratos", "invalido"): "contrato(s) com documento do cliente ausente/inválido ou outra informação inválida",
+    ("contratos", "conflito"): "contrato(s) vinculado(s) a outro cliente (vínculo incorreto)",
+    ("clientes", "conflito"): "cliente(s) com conflito de identificação (código e CPF/CNPJ de cadastros diferentes)",
+}
+
+
+def bloqueios(incons: list[dict], tem_clientes: bool, tem_contratos: bool, summary: dict) -> list[dict]:
+    """Motivos que impedem confirmar a importação. Lista vazia = pode confirmar."""
+    out = []
+    if not tem_clientes:
+        out.append({"tipo": "falta_clientes", "quantidade": 0, "mensagem": "Envie a planilha de clientes."})
+    if not tem_contratos:
+        out.append({"tipo": "falta_contratos", "quantidade": 0, "mensagem": "Envie a planilha de contratos."})
+    if tem_contratos and not summary.get("contratos_lidos"):
+        out.append({"tipo": "contratos_vazia", "quantidade": 0,
+                    "mensagem": "A planilha de contratos não tem nenhum contrato."})
+    if tem_clientes and not summary.get("clientes_lidos"):
+        out.append({"tipo": "clientes_vazia", "quantidade": 0,
+                    "mensagem": "A planilha de clientes não tem nenhum cliente."})
+    for chave, texto in _TEXTO_BLOQUEIO.items():
+        q = sum(1 for i in incons if (i["planilha"], i["tipo"]) == chave)
+        if q:
+            out.append({"tipo": f"{chave[0]}_{chave[1]}", "quantidade": q, "mensagem": f"{q} {texto}."})
+    return out
 
 
 # --------------------------------------------------------------------------- gravação

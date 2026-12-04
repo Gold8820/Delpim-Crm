@@ -682,13 +682,35 @@ def preview():
     return jsonify(_public(analysis))
 
 
+def _duas_planilhas(body: dict) -> str | None:
+    """A importação só é confirmada com as duas planilhas, em arquivos diferentes. Retorna o erro ou None."""
+    cli, con = body.get("clientes"), body.get("contratos")
+    tok = lambda p: p.get("token") if isinstance(p, dict) else None
+    if not tok(cli) or not tok(con):
+        return ("Envie a planilha de clientes e a planilha de contratos. A importação só pode ser confirmada "
+                "com os dois arquivos.")
+    if tok(cli) == tok(con):
+        return "A planilha de clientes e a planilha de contratos precisam ser arquivos diferentes."
+    return None
+
+
 @bp.post("/api/importacao/confirmar")
 def commit():
+    """Grava clientes e contratos juntos, numa única transação (tudo ou nada). Recusa se faltar uma das planilhas
+    ou se a validação tiver qualquer bloqueio (contrato sem cliente, documento inválido, vínculo incorreto)."""
     try:
         body = request.get_json(silent=True) or {}
+        falta = _duas_planilhas(body)
+        if falta:
+            return error(falta)
         analysis = _load_plan(get_db(), _params_key(body))
         if analysis is None:
             body, analysis = _import_context()
+        bloqueios = analysis["resumo"].get("bloqueios") or []
+        if bloqueios:
+            return jsonify({"erro": "A importação não pode ser confirmada: "
+                                    + " ".join(b["mensagem"] for b in bloqueios) + " Nada foi gravado.",
+                            "bloqueios": bloqueios}), 400
         result = importer.apply(get_db(), analysis, body.get("arquivo_clientes") if body.get("clientes") else None,
                                 body.get("arquivo_contratos"))
     except importer.ImportFailure as exc:

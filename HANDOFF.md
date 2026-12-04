@@ -22,6 +22,26 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 
 ## 4. ESTADO ATUAL
 
+### Rodada 19 — importação com as duas planilhas obrigatórias, validação cruzada e tela própria
+- **Tela própria** (menu Importação, `#importacao`, `static/importacao.js`): campo de clientes e campo de contratos,
+  ambos obrigatórios; arquivo do tipo errado no campo é recusado (`/identificar`). Com os dois enviados, roda a prévia
+  com os dois e mostra a validação; **Confirmar importação** só habilita com `resumo.pode_confirmar`. Resultado:
+  clientes novos/atualizados, contratos novos/atualizados, erros, CSV e diagnóstico. "Importação avançada" (assistente
+  antigo) continua, mas sem planilha única e só confirma com as duas planilhas e sem bloqueios. Cadastro manual intacto.
+- **Servidor:** `routes._duas_planilhas` recusa a confirmação sem os dois tokens ou com o mesmo token; com bloqueios
+  devolve 400 `{"erro", "bloqueios"}` e nada é gravado. `/previa` ainda aceita uma planilha (validação por arquivo).
+- **Bloqueios** (`importer.bloqueios`, `contracts.BLOQUEANTES`): contratos sem_cliente, invalido (inclui CPF/CNPJ do
+  cliente inválido, agora rejeitado antes da busca), conflito (contrato de outro cliente) e clientes/conflito; mais
+  falta_clientes, falta_contratos, contratos_vazia, clientes_vazia. Ficam em `resumo.bloqueios` / `pode_confirmar`.
+- **Cliente sem CPF/CNPJ e sem código** (decisão do usuário: "não bloquear, manter, cadastrar pelo nome"): código
+  `SD-` + sha1(slug(nome))[:8]; reimportação acha pelo mesmo código; se existe cliente com documento e mesmo nome
+  (banco ou planilha), a linha fica sem alteração. Incons. `sem_documento` (não bloqueia), `resumo.clientes_sem_documento`.
+- **Planilhas reais (banco local de teste):** 1.377 linhas de clientes → 1.375 novos (102 sem CPF/CNPJ, pelo nome;
+  1 duplicado); 514 contratos → 514 relacionados, 0 sem cliente. Reimportação: 0 novos, 0 atualizados.
+- **Testes:** helper `tests/apoio_importacao.py` (contratos mínimos para testes de regras de clientes);
+  `tests/test_regras_importacao.py` com as regras novas. Com contratos presentes, o valor da planilha de clientes é
+  ignorado (já era assim): testes de valor vindo da planilha de clientes passaram a conferir a prévia.
+
 ### Rodada 18 — Região 2 = lista oficial de 58 nomes (substitui a subdivisão da rodada 17)
 - **Fonte:** lista enviada pelo usuário (coluna REGIAO, 480 registros, 58 únicos). O arquivo `.md` não estava no disco;
   a mesma coluna está na "Planilha sem título.xlsx" (3ª coluna de região, 479 linhas + cabeçalho, 58 únicos) e foi

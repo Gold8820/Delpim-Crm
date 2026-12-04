@@ -7,6 +7,7 @@ import io
 
 from openpyxl import Workbook
 
+from apoio_importacao import confirmar_com_contratos
 from clientes.importer import suggest_mapping
 
 CNPJ_A = "11.222.333/0001-81"
@@ -189,6 +190,13 @@ def test_linha_do_cabecalho_inexistente_ou_vazia_gera_erro(client):
 
 # --------------------------------------------------------------------------- planilha única
 
+def _recusa_planilha_unica(client, consulta, body):
+    """A confirmação exige dois arquivos: o mesmo arquivo como clientes e contratos é recusado sem gravar nada."""
+    res = client.post("/api/importacao/confirmar", json=body)
+    assert res.status_code == 400 and "arquivos diferentes" in res.get_json()["erro"]
+    assert count(consulta, "clientes") == 0 and count(consulta, "contratos") == 0
+
+
 def test_planilha_unica_com_numero_de_contrato_cria_clientes_e_contratos(app, client, consulta):
     rows = [
         ["Documento Cliente", "Cliente", "Telefone", "Nº", "Valor Atual", "status"],
@@ -200,12 +208,22 @@ def test_planilha_unica_com_numero_de_contrato_cria_clientes_e_contratos(app, cl
     jc = as_papel(client, j, "contratos")
     body = {"clientes": side(j), "contratos": side(jc), "chave": "cnpj", "mes_padrao": MES,
             "arquivo_clientes": "unica.xlsx", "arquivo_contratos": "unica.xlsx"}
-    prev = client.post("/api/importacao/previa", json=body).get_json()
+    prev = client.post("/api/importacao/previa", json=body).get_json()   # a prévia continua analisando
     assert prev["resumo"]["tem_contratos"] is True
     assert prev["resumo"]["clientes_novos"] == 2            # o cliente repetido não é duplicado
     assert prev["resumo"]["duplicados"] == 0
     assert prev["resumo"]["contratos_relacionados"] == 3
-    assert client.post("/api/importacao/confirmar", json=body).status_code == 200
+    _recusa_planilha_unica(client, consulta, body)
+
+    # os mesmos dados em dois arquivos (clientes e contratos) são importados
+    cli = upload(client, xlsx_bytes([r[:3] for r in rows]), "clientes.xlsx", "clientes").get_json()
+    con = upload(client, xlsx_bytes([[r[3], r[0], r[4], r[5]] for r in rows]), "contratos.xlsx", "contratos").get_json()
+    body2 = {"clientes": side(cli), "contratos": side(con), "chave": "cnpj", "mes_padrao": MES,
+             "arquivo_clientes": "clientes.xlsx", "arquivo_contratos": "contratos.xlsx"}
+    prev2 = client.post("/api/importacao/previa", json=body2).get_json()
+    assert (prev2["resumo"]["clientes_novos"], prev2["resumo"]["contratos_relacionados"]) == (2, 3)
+    res = client.post("/api/importacao/confirmar", json=body2)
+    assert res.status_code == 200, res.get_json()
     assert count(consulta, "clientes") == 2
     assert count(consulta, "contratos") == 3
     alfa = client.get("/api/clientes", query_string={"mes": MES}).get_json()["clientes"]
@@ -227,9 +245,13 @@ def test_planilha_unica_sem_numero_importa_so_os_clientes(app, client, consulta)
     assert prev["avisos"] and "contratos não" in prev["avisos"][0]
     # “Valor Contrato” não é sugerido como valor mensal pago
     assert j["mapeamento"]["valor"] is None
-    client.post("/api/importacao/confirmar", json=body)
+    _recusa_planilha_unica(client, consulta, body)
+
+    # com uma planilha de contratos à parte, os clientes são importados (sem valor do mês)
+    res = confirmar_com_contratos(client, {"clientes": side(j), "mes_padrao": MES}, prev["linhas"])
+    assert res.status_code == 200
     assert count(consulta, "clientes") == 2
-    assert count(consulta, "contratos") == 0
+    assert count(consulta, "pagamentos_mensais") == 0
 
 
 # --------------------------------------------------------------------------- relacionamento e reimportação
@@ -241,7 +263,7 @@ def test_cliente_novo_sem_codigo_usa_o_cnpj_como_codigo(app, client, consulta):
     prev = client.post("/api/importacao/previa", json=body).get_json()
     assert prev["resumo"]["clientes_novos"] == 1
     assert any("CNPJ foi usado como código" in (r["avisos"][0] if r["avisos"] else "") for r in prev["linhas"])
-    client.post("/api/importacao/confirmar", json=body)
+    confirmar_com_contratos(client, body, prev["linhas"])
     assert consulta("SELECT codigo FROM clientes")[0][0] == "12345678000195"
 
 

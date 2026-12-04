@@ -186,6 +186,7 @@ Cobertura principal:
 - `tests/test_app.py`: cadastro, edição, exclusão, importação, duplicidades, classificação (101 testes originais, com o ajuste de chamada descrito no HANDOFF).
 - `tests/test_formatos_reais.py`: formatos dos arquivos reais (17).
 - `tests/test_duas_planilhas.py`: importação com duas planilhas e mapeamentos padrão.
+- `tests/test_regras_importacao.py`: rodada 19 — duas planilhas obrigatórias, bloqueios (contrato sem cliente, documento inválido, vínculo incorreto), tudo ou nada e clientes sem CPF/CNPJ cadastrados pelo nome.
 - `tests/test_curva_observacoes.py`: Curva ABC configurável e observações de clientes e contratos.
 - `tests/test_migracao.py`: migração do SQLite antigo (`tests/fixtures/etapa1.db`) para o PostgreSQL.
 - `tests/test_implantacao.py`: arquivos guardados no banco, expiração, XML malicioso, `/healthz`, varredura de segredos e `.gitignore`.
@@ -301,11 +302,32 @@ cliente ou pelo botão "Classificar agora" / "Reclassificar carteira agora" (`cl
 - Planilhas reais (banco de teste, 1.274 clientes): tipo 1.274/0 pendentes; segmento 1.196/78; contabilidade
   1.047/227; Região 1 509/765 (bairros sem regra); Região 2 1.248/26 (sem bairro); 484 contratados, 790 sem contrato.
 
-## Importação automática (clientes e depois contratos)
+## Importação de clientes e contratos (tela própria)
 
-Botão **Importar planilha**: abre direto a janela de seleção de arquivos do Windows (seleção múltipla; `.xlsx`,
-`.xls` XML do Excel 2003 ou `.csv`). Selecione a planilha de **clientes** e a de **contratos** juntas (também
-funciona com uma só). Não há tela intermediária nem associação manual de colunas.
+Menu **Importação** (ou botão **Importar planilha** da tela Clientes): tela separada do cadastro manual, que
+continua funcionando normalmente na tela Clientes.
+
+- **Os dois arquivos são obrigatórios:** um campo para a planilha de **clientes** e outro para a de **contratos**
+  (`.xlsx`, `.xls` XML do Excel 2003 ou `.csv`). Um arquivo do outro tipo no campo errado é recusado. Não é possível
+  importar só clientes nem só contratos (o servidor também recusa: `POST /api/importacao/confirmar` exige as duas
+  planilhas, em arquivos diferentes).
+- **Validação antes de gravar:** com os dois arquivos enviados, a tela mostra o resumo dos dois (linhas lidas,
+  novos, a atualizar, sem alteração, sem CPF/CNPJ, duplicados e erros; contratos relacionados, sem cliente,
+  inválidos e com vínculo incorreto). O botão **Confirmar importação** só é liberado sem nenhum bloqueio.
+- **Bloqueios (nada é gravado):** contrato sem o cliente correspondente (o CPF/CNPJ normalizado não existe na
+  planilha de clientes nem no cadastro — é tratado como erro de validação), contrato com CPF/CNPJ inválido ou outro
+  dado inválido, contrato que já pertence a outro cliente (vínculo incorreto) e conflito de identificação de cliente
+  (código de um cadastro e CPF/CNPJ de outro). Duplicidades, contato inválido e cliente sem documento não bloqueiam:
+  aparecem no resumo e no CSV de inconsistências.
+- **Ordem e relacionamento:** primeiro os clientes, depois os contratos, relacionados **só pelo CPF/CNPJ
+  normalizado** (nunca pelo nome).
+- **Tudo ou nada:** clientes e contratos são gravados numa única transação; qualquer falha desfaz tudo.
+- **Resultado:** clientes novos, clientes atualizados, contratos novos, contratos atualizados e erros encontrados,
+  com o CSV de erros e avisos e o diagnóstico da identificação.
+- **Cliente sem CPF/CNPJ e sem código** (ex.: escritórios de contabilidade): cadastrado pelo **nome**, com código
+  interno `SD-` + 8 caracteres calculados do nome (sem acentos, maiúsculas ou pontuação). A próxima importação
+  reconhece o mesmo nome e atualiza o mesmo cadastro, sem duplicar. Se já existir cliente **com** documento e o
+  mesmo nome (no cadastro ou na planilha), nenhum cadastro novo é criado.
 
 - **Identificação automática:** cada arquivo é reconhecido pelos **cabeçalhos** (não pelo nome do arquivo), em
   `POST /api/importacao/identificar` (primeiras 200 linhas lidas no navegador; nada é gravado). Contratos exigem
@@ -324,7 +346,8 @@ funciona com uma só). Não há tela intermediária nem associação manual de c
 3. **Resultado:** cartões de cada etapa (total, novos, atualizados, sem alteração, erros; para contratos também
    relacionados, não relacionados e duplicidades), resumo geral e **CSV de inconsistências** (arquivo, linha, motivo).
 
-As etapas são independentes: se uma planilha falhar, nada dela é gravado e a outra é processada normalmente.
+Desde a rodada 19 as duas planilhas são validadas e gravadas juntas (tudo ou nada); as etapas acima descrevem a
+ordem do processamento.
 
 - **Colunas reconhecidas (arquivos reais):** clientes — Pessoa, Documento, Razão Social, Nome Fantasia, Endereço
   Padrão, Logradouro, Numero, Bairro, Complemento, CEP, Cidade, Referência (do endereço; não é o mês), Codigo
@@ -348,9 +371,9 @@ As etapas são independentes: se uma planilha falhar, nada dela é gravado e a o
 
 ## Importação com duas planilhas (clientes + contratos)
 
-Não é preciso juntar as planilhas: selecione o arquivo de **clientes** e o de **contratos** (cada um `.xlsx`, `.csv` ou `.xls` no formato XML do Excel 2003; também funciona só com um deles).
+Não é preciso juntar as planilhas: selecione o arquivo de **clientes** e o de **contratos** (cada um `.xlsx`, `.csv` ou `.xls` no formato XML do Excel 2003). Os dois são obrigatórios para confirmar, também na *Importação avançada* (associação manual de colunas).
 
-**Planilha única:** marque *Esta planilha tem clientes e contratos juntos*. O mesmo arquivo é lido como clientes e como contratos, cada um com a sua associação de colunas. Cada linha é um cliente (ou um contrato do cliente, quando ele se repete). Sem coluna de **número do contrato**, nenhum contrato é criado: só os clientes são importados, com um aviso na prévia.
+**Planilha única:** não é mais aceita na confirmação (os dois arquivos precisam ser diferentes).
 
 **Cabeçalho:** por padrão, o cabeçalho é a primeira linha com pelo menos duas células preenchidas (linhas vazias e títulos de uma célula acima da tabela são ignoradas). Se os títulos estiverem em outra linha, informe o número dela no campo *Linha do cabeçalho* de cada planilha.
 

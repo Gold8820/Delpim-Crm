@@ -322,9 +322,15 @@ def test_confirmacao_refaz_a_analise_se_o_banco_mudou_depois_da_previa(client, c
     linhas = [[1, ["Código", "Razão Social", "Valor", "Mês"]], [2, ["A1", "Alfa", "500,00", "11/2026"]]]
     up = client.post("/api/importacao/lote", json={"arquivo": "c.csv", "planilhas": [], "linhas": linhas,
                                                    "final": True, "papel": "clientes"}).json
+    # a confirmação exige as duas planilhas: vai junto uma planilha de contratos (sem coluna de valor)
+    linhas_con = [[1, ["Código do Cliente", "Número do Contrato"]], [2, ["A1", "K-1"]]]
+    con = client.post("/api/importacao/lote", json={"arquivo": "k.csv", "planilhas": [], "linhas": linhas_con,
+                                                    "final": True, "papel": "contratos"}).json
     corpo = {"clientes": {"token": up["token"], "planilha": up["planilha"], "mapeamento": up["mapeamento"]},
-             "mes_padrao": "2026-11", "arquivo_clientes": "c.csv"}
-    assert client.post("/api/importacao/previa", json=corpo).json["resumo"]["clientes_novos"] == 1
+             "contratos": {"token": con["token"], "planilha": con["planilha"], "mapeamento": con["mapeamento"]},
+             "chave": "codigo", "mes_padrao": "2026-11", "arquivo_clientes": "c.csv", "arquivo_contratos": "k.csv"}
+    previa = client.post("/api/importacao/previa", json=corpo).json
+    assert previa["resumo"]["clientes_novos"] == 1 and previa["resumo"]["pode_confirmar"] is True
     # outra pessoa cadastra o mesmo código entre a prévia e a confirmação
     assert client.post("/api/clientes", json={"codigo": "A1", "razao_social": "Cadastrado antes"}).status_code == 201
     feito = client.post("/api/importacao/confirmar", json=corpo)
