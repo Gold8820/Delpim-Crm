@@ -181,9 +181,9 @@
         </section>
         <section class="card curva-card" aria-labelledby="agenda-title">
           <header class="curva-head">
-            <h2 id="agenda-title">Frequência de visitas (Calendário)</h2>
-            <p class="muted">Quantos meses entre as visitas de cada curva e quantas visitas iniciais são agendadas à mão antes
-              de o sistema começar a agendar sozinho. A próxima visita é calculada pela última visita realizada e pela curva atual.</p>
+            <h2 id="agenda-title">Frequência de visitas e tarefas (Calendário)</h2>
+            <p class="muted">Em quais meses cada curva de cada região recebe visita presencial (●), contato por WhatsApp (◆) ou
+              ação HOMIO (✉). As tarefas são geradas no calendário nesses meses, sem intervalos genéricos.</p>
           </header>
           <div id="agenda-body"></div>
         </section>
@@ -328,6 +328,9 @@
           <small class="err" id="vis-err-cliente_id"></small>
         </div>
         <div class="form-grid vis-grade">
+          <div class="field w2"><label for="vis-tipo">Tipo de tarefa</label>
+            <select id="vis-tipo"><option value="presencial">● Visita presencial</option><option value="whatsapp">◆ Contato por WhatsApp</option>
+              <option value="homio">✉ Ação HOMIO</option></select><small class="err" id="vis-err-tipo"></small></div>
           <div class="field"><label for="vis-data">Data *</label><input id="vis-data" type="date" required><small class="err" id="vis-err-data"></small></div>
           <div class="field"><label for="vis-hora">Horário</label><input id="vis-hora" type="time"><small class="err" id="vis-err-hora"></small></div>
           <div class="field w2"><label for="vis-vendedor">Vendedor responsável</label><input id="vis-vendedor" list="vis-vendedores" maxlength="100"><datalist id="vis-vendedores"></datalist><small class="err" id="vis-err-vendedor"></small></div>
@@ -341,10 +344,10 @@
         </div>
       </div>
       <footer class="modal-foot">
-        <span class="muted foot-hint">Visitas não são apagadas: use “Cancelada” ou “Não realizada”.</span>
+        <span class="muted foot-hint">Tarefas lançadas não são apagadas: use “Cancelada” ou “Não realizada”.</span>
         <span class="spacer"></span>
         <button type="button" class="btn" data-close>Cancelar</button>
-        <button type="submit" class="btn btn-primary" id="vis-salvar">Salvar visita</button>
+        <button type="submit" class="btn btn-primary" id="vis-salvar">Salvar</button>
       </footer>
     </form>
   </dialog>

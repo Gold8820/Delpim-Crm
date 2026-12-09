@@ -22,7 +22,26 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 
 ## 4. ESTADO ATUAL
 
-### Rodada 20 — Calendário de visitas e agendamento automático pela curva
+### Rodada 21 — Tabela oficial de frequência (Zona Leste) e tipos de tarefa
+- Substitui a regra da rodada 20 ("última visita + intervalo em meses" e "visitas iniciais manuais"), a pedido do
+  usuário. Agora: regras região × curva × tipo × meses em `configuracoes_sistema.agenda_visitas.regras`; sem regras
+  salvas vale `visitas.REGRAS_OFICIAIS` (Zona Leste). Tipos: presencial ●, whatsapp ◆, homio ✉ (rótulo/descrição
+  editáveis; HOMIO sem significado presumido).
+- Decisões do usuário: tarefa no 1º dia útil do mês (configurável `dia_util`), horizonte de 12 meses
+  (`horizonte_meses`), só visita presencial atualiza `ultima_visita_realizada`, regra antiga removida.
+- Dia útil: seg–sex fora feriados nacionais fixos e Sexta-feira Santa (`FERIADOS_FIXOS`, `_pascoa`). Mês em curso com o
+  dia já passado: tarefa nasce para hoje.
+- Tabela `visitas`: colunas `tipo`, `competencia` (AAAA-MM da regra), `regiao`, `ajustada`; índice único
+  `uq_visitas_automatica_mes (cliente_id, tipo, competencia) WHERE origem='automatica'`. `sincronizar()` cria,
+  remarca (data/curva/região) e retira só automáticas futuras agendadas não ajustadas; tarefa do usuário no mesmo
+  tipo/mês (qualquer status) substitui a automática. No Supabase: DELETE concedido + política RESTRICTIVE
+  `visitas_exclusao_so_automatica_pendente`.
+- Conferência no banco local (cópia da importação real, mês 2026-12): Zona Leste com curva = A+ 11, A 45, B 126, C 97
+  clientes → 2.370 tarefas. A tabela enviada pelo usuário fala em A+ 9, A 23, B 79, C 102: contagens diferentes (base
+  local pode estar desatualizada ou o critério de curva/região deles é outro) — confirmar com o usuário.
+- **Supabase ainda sem a tabela `visitas`** (precisa de autorização do usuário). Testes: `tests/test_visitas.py` (23).
+
+### Rodada 20 — Calendário de visitas e agendamento automático pela curva (regra de intervalo substituída na 21)
 - **Análise do existente:** curva = `pagamentos_mensais` (curva atual = mês de referência mais recente, como a lista);
   vendedor = texto em `clientes.vendedor` (sem tabela própria; a visita guarda o nome); nenhuma frequência de visita
   existia → configuração nova em `configuracoes_sistema` (chave `agenda_visitas`), começando vazia (automação

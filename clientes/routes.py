@@ -837,7 +837,7 @@ def visitas_config_get():
 
 @bp.put("/api/configuracoes/visitas")
 def visitas_config_put():
-    """Frequência de visitas por curva (meses) e visitas iniciais manuais. Ao salvar, recalcula as automáticas."""
+    """Regras de tarefas (região × curva × tipo × meses), tipos e opções. Ao salvar, regera as automáticas."""
     db = get_db()
     try:
         config = visitas.save_config(db, request.get_json(silent=True))
@@ -846,14 +846,21 @@ def visitas_config_put():
     except visitas.VisitaErro as exc:
         db.rollback()
         return _visita_erro(exc)
-    return jsonify({**config, "sincronizacao": sync, "mensagem": "Configuração da agenda salva."})
+    return jsonify({**config, "sincronizacao": sync,
+                    "mensagem": f"Configuração da agenda salva. {_texto_sync(sync)}"})
+
+
+def _texto_sync(r: dict) -> str:
+    return (f"{r['criadas']} tarefa(s) automática(s) criada(s), {r['remarcadas']} remarcada(s) e "
+            f"{r['removidas']} retirada(s) por não valerem mais.")
 
 
 @bp.get("/api/visitas")
 def visitas_list():
     a = request.args
     return jsonify({"visitas": visitas.listar(get_db(), de=a.get("de"), ate=a.get("ate"), status=a.get("status", ""),
-                                              vendedor=a.get("vendedor", ""), cliente_id=a.get("cliente_id", type=int)),
+                                              vendedor=a.get("vendedor", ""), cliente_id=a.get("cliente_id", type=int),
+                                              tipo=a.get("tipo", "")),
                     "hoje": visitas.hoje().isoformat(), "status": visitas.STATUS})
 
 
@@ -874,6 +881,7 @@ def visitas_create():
     db = get_db()
     try:
         novo = visitas.criar(db, request.get_json(silent=True))
+        visitas.sincronizar(db, [visitas.get(db, novo)["cliente_id"]])   # tarefa manual no mês substitui a automática
         db.commit()
     except visitas.VisitaErro as exc:
         db.rollback()
@@ -889,6 +897,7 @@ def visitas_update(visita_id: int):
     db = get_db()
     try:
         visitas.atualizar(db, visita_id, request.get_json(silent=True))
+        visitas.sincronizar(db, [visitas.get(db, visita_id)["cliente_id"]])
         db.commit()
     except visitas.VisitaErro as exc:
         db.rollback()
@@ -901,9 +910,8 @@ def visitas_update(visita_id: int):
 
 @bp.post("/api/visitas/sincronizar")
 def visitas_sync():
-    """Gera/recalcula as próximas visitas automáticas de toda a carteira (idempotente: nunca duplica)."""
+    """Gera as tarefas automáticas de toda a carteira pela tabela de meses (idempotente: nunca duplica)."""
     db = get_db()
     resultado = visitas.sincronizar(db)
     db.commit()
-    return jsonify({**resultado, "mensagem": f"{resultado['criadas']} visita(s) automática(s) criada(s), "
-                                             f"{resultado['recalculadas']} recalculada(s)."})
+    return jsonify({**resultado, "mensagem": _texto_sync(resultado)})

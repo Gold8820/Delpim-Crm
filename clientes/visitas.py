@@ -1,23 +1,30 @@
-"""Agenda de visitas: cadastro, status, histórico e agendamento automático pela curva do cliente.
+"""Agenda de visitas e tarefas: cadastro, status, histórico e geração automática pela tabela de meses.
 
-Regras (rodada 20):
-- Visita pertence a um cliente e tem vendedor responsável (o mesmo texto do campo vendedor do cadastro; o sistema
-  não tem tabela de vendedores). Status: agendada, realizada, cancelada, não realizada.
-- Ao marcar como REALIZADA: grava a data da realização e atualiza `clientes.ultima_visita_realizada`. Nenhum outro
-  status mexe nesse campo. Visita realizada não é apagada nem substituída: só as observações podem ser editadas.
-  Nenhuma visita é apagada pelo sistema (cancelar é um status) — o histórico fica preservado.
-- Curva atual do cliente = classificação no mês de referência mais recente do sistema (a mesma da lista de clientes).
-- Agendamento automático: só depois de configurar o intervalo (meses) da curva e quantas visitas iniciais são
-  manuais. Nada é inventado: sem configuração, nada é gerado. A próxima visita = última visita realizada + intervalo
-  da curva atual. Só é criada se o cliente não tiver nenhuma visita agendada (manual ou automática); uma visita
-  automática pendente é recalculada se a curva ou o intervalo mudar (o histórico não muda). Visita automática que o
-  usuário altera (data, hora, vendedor) passa a ser manual e nunca mais é mexida pelo sistema.
-- No banco, um índice único impede duas visitas automáticas pendentes para o mesmo cliente.
+Regras (rodadas 20 e 21):
+- Cada tarefa pertence a um cliente, tem vendedor responsável (o mesmo texto do campo vendedor do cadastro; o sistema
+  não tem tabela de vendedores) e um TIPO: visita presencial (●), contato por WhatsApp (◆) ou ação HOMIO (✉).
+  O significado da ação HOMIO não é presumido: rótulo e descrição de cada tipo são configuráveis.
+  Status: agendada, realizada, cancelada, não realizada.
+- Ao concluir uma VISITA PRESENCIAL: grava a data da realização e atualiza `clientes.ultima_visita_realizada`.
+  WhatsApp e HOMIO concluídos ficam no histórico, mas não mudam a última visita. Tarefa realizada não é alterada
+  nem substituída (só as observações) e nenhuma tarefa lançada pelo usuário é apagada (cancelar é um status).
+- Curva atual = classificação no mês de referência mais recente do sistema (a mesma da lista de clientes).
+  Região = Região 1 do cadastro (Zona, pela tabela de CEP).
+- Geração automática: regras REGIÃO × CURVA × TIPO × MESES (sem intervalos genéricos). A Zona Leste vem com a tabela
+  oficial enviada pelo usuário; as demais regiões ficam sem regra até serem configuradas. Para cada mês da regra,
+  dentro do horizonte (padrão 12 meses a partir do mês atual), uma tarefa no N-ésimo dia útil (seg–sex; padrão 1º;
+  no mês em curso, se esse dia já passou, a tarefa nasce para hoje).
+- Sem duplicidade: no máximo uma tarefa automática por cliente × tipo × mês (índice único no banco); não gera se o
+  cliente já tem tarefa lançada pelo usuário do mesmo tipo naquele mês (e retira a automática ainda não tocada).
+  Tarefa automática cancelada ou não realizada também não é gerada de novo. Tarefa automática editada pelo usuário
+  (data, horário, vendedor, tipo) fica marcada como ajustada e o sistema não a altera mais.
+- Mudança de curva/região/regra: as tarefas automáticas futuras ainda não tocadas (agendadas, não ajustadas) que não
+  valem mais são retiradas e as da nova regra são geradas. Concluídas, canceladas, não realizadas, ajustadas e
+  as de meses passados ficam como estão (histórico preservado).
 Nenhuma função faz commit: quem chama controla a transação.
 """
 from __future__ import annotations
 
-import calendar
 import json
 import re
 from datetime import date, timedelta
@@ -28,18 +35,30 @@ from .repository import _json_obj, latest_month, now
 STATUS = {"agendada": "Agendada", "realizada": "Realizada", "cancelada": "Cancelada",
           "nao_realizada": "Não realizada"}
 ORIGENS = {"manual": "Manual", "automatica": "Automática"}
-CHAVE_CONFIG = "agenda_visitas"
-CONFIG_PADRAO = {
-    "intervalo_meses": {c: None for c in LABELS},   # meses entre visitas por curva (vazio = sem automação)
-    "visitas_iniciais_manuais": None,             # visitas realizadas à mão antes de ativar a automação
-    "dias_proximas": 7,                           # "visitas próximas" = agendadas nos próximos N dias
-    "meses_sem_visita": None,                     # alerta "sem visita há muito tempo" (vazio = desligado)
+SIMBOLOS = {"presencial": "●", "whatsapp": "◆", "homio": "✉"}
+TIPOS_PADRAO = {
+    "presencial": {"rotulo": "Visita presencial", "descricao": None},
+    "whatsapp": {"rotulo": "Contato por WhatsApp", "descricao": None},
+    "homio": {"rotulo": "Ação HOMIO", "descricao": None},     # significado não presumido (configurável)
 }
-LIMITES = {"intervalo": (1, 60), "iniciais": (0, 50), "dias": (1, 90), "meses_sem": (1, 120)}
+TIPO_VISITA = "presencial"     # só a visita presencial atualiza a última visita realizada
+# Tabela oficial de frequência da Zona Leste (enviada pelo usuário). Só os meses marcados; nenhum mês preenchido.
+REGRAS_OFICIAIS = [
+    {"regiao1": "Zona Leste", "curva": "A+", "tipo": "presencial", "meses": list(range(1, 13))},
+    {"regiao1": "Zona Leste", "curva": "A", "tipo": "presencial", "meses": [1, 3, 5, 7, 9, 11]},
+    {"regiao1": "Zona Leste", "curva": "B", "tipo": "presencial", "meses": [1, 4, 7, 10]},
+    {"regiao1": "Zona Leste", "curva": "B", "tipo": "whatsapp", "meses": [2, 3, 5, 6, 8, 9, 11]},
+    {"regiao1": "Zona Leste", "curva": "C", "tipo": "homio", "meses": [1, 3, 5, 7, 9, 11]},
+]
+CHAVE_CONFIG = "agenda_visitas"
+PADROES = {"dia_util": 1, "horizonte_meses": 12, "dias_proximas": 7, "meses_sem_visita": None}
+LIMITES = {"dia_util": (1, 20), "horizonte_meses": (1, 24), "dias_proximas": (1, 90), "meses_sem_visita": (1, 120)}
+MESES_ABREV = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
 DATA_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 HORA_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 MAX_OBS = 4000
 MAX_VENDEDOR = 100
+MAX_REGRAS = 300
 LIMITE_ALERTAS = 200
 
 
@@ -57,8 +76,41 @@ def hoje() -> date:
 
 def somar_meses(d: date, meses: int) -> date:
     m = d.month - 1 + meses
-    ano, mes = d.year + m // 12, m % 12 + 1
-    return date(ano, mes, min(d.day, calendar.monthrange(ano, mes)[1]))
+    return date(d.year + m // 12, m % 12 + 1, 1)
+
+
+# feriados nacionais de data fixa (Lei 662/1949 e alterações; 20/11 pela Lei 14.759/2023) + Sexta-feira Santa.
+# Feriados estaduais/municipais e pontos facultativos não entram (cada tarefa pode ser remarcada no calendário).
+FERIADOS_FIXOS = {(1, 1), (4, 21), (5, 1), (9, 7), (10, 12), (11, 2), (11, 15), (11, 20), (12, 25)}
+
+
+def _pascoa(ano: int) -> date:
+    """Domingo de Páscoa (algoritmo de Meeus/Jones/Butcher, calendário gregoriano)."""
+    a, b, c = ano % 19, ano // 100, ano % 100
+    d, e = b // 4, b % 4
+    g = (8 * b + 13) // 25
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 19 * l) // 433
+    mes = (h + l - 7 * m + 90) // 25
+    return date(ano, mes, (h + l - 7 * m + 33 * mes + 19) % 32)
+
+
+def eh_dia_util(d: date) -> bool:
+    return d.weekday() < 5 and (d.month, d.day) not in FERIADOS_FIXOS and d != _pascoa(d.year) - timedelta(days=2)
+
+
+def dia_util(ano: int, mes: int, n: int) -> date:
+    """N-ésimo dia útil do mês (segunda a sexta, fora os feriados nacionais)."""
+    d, contados, ultimo = date(ano, mes, 1), 0, None
+    while d.month == mes:
+        if eh_dia_util(d):
+            contados, ultimo = contados + 1, d
+            if contados == n:
+                return d
+        d += timedelta(days=1)
+    return ultimo             # mês com menos dias úteis que N: último dia útil
 
 
 def _data(texto) -> date | None:
@@ -68,6 +120,10 @@ def _data(texto) -> date | None:
         return date.fromisoformat(texto)
     except ValueError:
         return None
+
+
+def _chave_regiao(texto) -> str:
+    return re.sub(r"\s+", " ", str(texto or "")).strip().lower()
 
 
 # --------------------------------------------------------------------------- configuração
@@ -89,37 +145,93 @@ def _inteiro(valor, faixa, rotulo, obrigatorio=False):
 def load_config(db) -> dict:
     row = db.execute("SELECT valor FROM configuracoes_sistema WHERE chave = %s", (CHAVE_CONFIG,)).fetchone()
     salvo = _json_obj(row["valor"]) if row else {}
-    intervalos = salvo.get("intervalo_meses") if isinstance(salvo.get("intervalo_meses"), dict) else {}
-    cfg = {"intervalo_meses": {c: intervalos.get(c) for c in LABELS}}
-    for k in ("visitas_iniciais_manuais", "dias_proximas", "meses_sem_visita"):
-        cfg[k] = salvo.get(k, CONFIG_PADRAO[k])
-    cfg["automatico_ativo"] = cfg["visitas_iniciais_manuais"] is not None and any(cfg["intervalo_meses"].values())
+    tipos_salvos = salvo.get("tipos") if isinstance(salvo.get("tipos"), dict) else {}
+    tipos = {}
+    for k, padrao in TIPOS_PADRAO.items():
+        t = tipos_salvos.get(k) if isinstance(tipos_salvos.get(k), dict) else {}
+        tipos[k] = {"rotulo": t.get("rotulo") or padrao["rotulo"], "descricao": t.get("descricao"),
+                    "simbolo": SIMBOLOS[k]}
+    regras = salvo.get("regras") if isinstance(salvo.get("regras"), list) else None
+    cfg = {"tipos": tipos,
+           "regras": [dict(r) for r in (REGRAS_OFICIAIS if regras is None else regras)],
+           "regras_oficiais": regras is None}
+    for k, padrao in PADROES.items():
+        cfg[k] = salvo.get(k, padrao)
     return cfg
 
 
 def save_config(db, body: dict) -> dict:
     if not isinstance(body, dict):
         raise VisitaErro("Dados inválidos.")
-    intervalos = body.get("intervalo_meses") if isinstance(body.get("intervalo_meses"), dict) else {}
-    erros, limpo = {}, {"intervalo_meses": {}}
-    for c in LABELS:
+    erros, limpo = {}, {"tipos": {}, "regras": []}
+    tipos = body.get("tipos") if isinstance(body.get("tipos"), dict) else {}
+    for k in TIPOS_PADRAO:
+        t = tipos.get(k) if isinstance(tipos.get(k), dict) else {}
+        rotulo = re.sub(r"\s+", " ", str(t.get("rotulo") or "")).strip() or TIPOS_PADRAO[k]["rotulo"]
+        descricao = str(t.get("descricao") or "").strip() or None
+        if len(rotulo) > 60:
+            erros[f"tipo.{k}.rotulo"] = "Use até 60 caracteres."
+        if descricao and len(descricao) > 500:
+            erros[f"tipo.{k}.descricao"] = "Use até 500 caracteres."
+        limpo["tipos"][k] = {"rotulo": rotulo, "descricao": descricao}
+    regras = body.get("regras")
+    if not isinstance(regras, list) or len(regras) > MAX_REGRAS:
+        erros["regras"] = "Lista de regras inválida."
+        regras = []
+    vistas = set()
+    for i, r in enumerate(regras):
+        if not isinstance(r, dict):
+            erros[f"regra.{i}"] = "Regra inválida."
+            continue
+        regiao = re.sub(r"\s+", " ", str(r.get("regiao1") or "")).strip()
+        curva, tipo = r.get("curva"), r.get("tipo")
+        meses = r.get("meses") if isinstance(r.get("meses"), list) else []
         try:
-            limpo["intervalo_meses"][c] = _inteiro(intervalos.get(c), LIMITES["intervalo"], f"o intervalo da curva {c}")
-        except VisitaErro as exc:
-            erros[f"intervalo.{c}"] = str(exc)
-    for campo, faixa, rotulo, obrig in (("visitas_iniciais_manuais", LIMITES["iniciais"], "a quantidade de visitas iniciais manuais", False),
-                                        ("dias_proximas", LIMITES["dias"], "os dias de visitas próximas", True),
-                                        ("meses_sem_visita", LIMITES["meses_sem"], "os meses sem visita", False)):
+            meses = sorted({int(m) for m in meses})
+        except (TypeError, ValueError):
+            meses = [0]
+        if not regiao or len(regiao) > 100:
+            erros[f"regra.{i}"] = "Informe a região (até 100 caracteres)."
+        elif curva not in LABELS:
+            erros[f"regra.{i}"] = "Curva inválida (A+, A, B ou C)."
+        elif tipo not in TIPOS_PADRAO:
+            erros[f"regra.{i}"] = "Tipo de tarefa inválido."
+        elif not meses or any(m < 1 or m > 12 for m in meses):
+            erros[f"regra.{i}"] = "Marque pelo menos um mês (1 a 12)."
+        elif (_chave_regiao(regiao), curva, tipo) in vistas:
+            erros[f"regra.{i}"] = "Regra repetida para a mesma região, curva e tipo."
+        else:
+            vistas.add((_chave_regiao(regiao), curva, tipo))
+            limpo["regras"].append({"regiao1": regiao, "curva": curva, "tipo": tipo, "meses": meses})
+    for campo, rotulo, obrig in (("dia_util", "o dia útil do mês", True), ("horizonte_meses", "o horizonte em meses", True),
+                                 ("dias_proximas", "os dias de visitas próximas", True),
+                                 ("meses_sem_visita", "os meses sem visita", False)):
         try:
-            limpo[campo] = _inteiro(body.get(campo), faixa, rotulo, obrig)
+            limpo[campo] = _inteiro(body.get(campo), LIMITES[campo], rotulo, obrig)
         except VisitaErro as exc:
             erros[campo] = str(exc)
     if erros:
         raise VisitaErro("Corrija os campos destacados.", erros)
     db.execute("INSERT INTO configuracoes_sistema (chave, valor, atualizado_em) VALUES (%s, %s::jsonb, %s) "
                "ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em",
-               (CHAVE_CONFIG, json.dumps(limpo), now()))
+               (CHAVE_CONFIG, json.dumps(limpo, ensure_ascii=False), now()))
     return load_config(db)
+
+
+def _indice_regras(cfg) -> dict:
+    """(região normalizada, curva) -> [(tipo, meses)]"""
+    idx: dict = {}
+    for r in cfg["regras"]:
+        idx.setdefault((_chave_regiao(r["regiao1"]), r["curva"]), []).append((r["tipo"], r["meses"]))
+    return idx
+
+
+def regras_do_cliente(cfg, regiao1, curva) -> list[dict]:
+    if not regiao1 or not curva:
+        return []
+    return [{"tipo": t, "rotulo": cfg["tipos"][t]["rotulo"], "simbolo": SIMBOLOS[t], "meses": m,
+             "meses_rotulo": ", ".join(MESES_ABREV[x - 1] for x in m) if len(m) < 12 else "todos os meses"}
+            for t, m in _indice_regras(cfg).get((_chave_regiao(regiao1), curva), [])]
 
 
 # --------------------------------------------------------------------------- consultas
@@ -139,26 +251,36 @@ def curvas_atuais(db, cliente_ids=None) -> dict[int, str]:
     return {r[0]: r[1] for r in db.execute(sql, params).fetchall()}
 
 
-_SELECT = ("SELECT v.*, c.codigo, coalesce(c.nome_fantasia, c.razao_social) AS cliente_nome, "
-           "c.razao_social AS cliente_razao, c.ultima_visita_realizada FROM visitas v JOIN clientes c ON c.id = v.cliente_id ")
+_SELECT = ("SELECT v.*, c.codigo, coalesce(c.nome_fantasia, c.razao_social) AS cliente_nome, c.regiao1, "
+           "c.ultima_visita_realizada FROM visitas v JOIN clientes c ON c.id = v.cliente_id ")
 
 
-def _serialize(r, curvas: dict, ref: date) -> dict:
+def _serialize(r, curvas: dict, ref: date, tipos: dict) -> dict:
     d = {k: r[k] for k in ("id", "cliente_id", "data", "hora", "vendedor", "observacoes", "status", "origem",
-                           "realizada_em", "curva", "codigo", "cliente_nome", "criado_em", "atualizado_em")}
+                           "realizada_em", "curva", "tipo", "competencia", "ajustada", "codigo", "cliente_nome",
+                           "regiao1", "criado_em", "atualizado_em")}
     d["status_rotulo"] = STATUS.get(r["status"], r["status"])
     d["origem_rotulo"] = ORIGENS.get(r["origem"], r["origem"])
+    d["tipo_rotulo"] = tipos.get(r["tipo"], {}).get("rotulo", r["tipo"])
+    d["simbolo"] = SIMBOLOS.get(r["tipo"], "")
     d["curva_atual"] = curvas.get(r["cliente_id"])
     d["atrasada"] = r["status"] == "agendada" and r["data"] < ref.isoformat()
     d["editavel"] = r["status"] != "realizada"
     return d
 
 
+def _serializar(db, rows) -> list[dict]:
+    curvas = curvas_atuais(db, {r["cliente_id"] for r in rows})
+    tipos = load_config(db)["tipos"]
+    ref = hoje()
+    return [_serialize(r, curvas, ref, tipos) for r in rows]
+
+
 def get(db, visita_id: int):
     return db.execute(_SELECT + "WHERE v.id = %s", (visita_id,)).fetchone()
 
 
-def listar(db, de=None, ate=None, status="", vendedor="", cliente_id=None, limite=2000) -> list[dict]:
+def listar(db, de=None, ate=None, status="", vendedor="", cliente_id=None, tipo="", limite=5000) -> list[dict]:
     where, params = ["1=1"], []
     if _data(de):
         where.append("v.data >= %s"); params.append(de)
@@ -168,38 +290,48 @@ def listar(db, de=None, ate=None, status="", vendedor="", cliente_id=None, limit
         where.append("v.status = %s"); params.append(status)
     elif status == "atrasada":
         where.append("v.status = 'agendada' AND v.data < %s"); params.append(hoje().isoformat())
+    if tipo in TIPOS_PADRAO:
+        where.append("v.tipo = %s"); params.append(tipo)
     if vendedor:
         where.append("lower(coalesce(v.vendedor, '')) = lower(%s)"); params.append(str(vendedor)[:MAX_VENDEDOR])
     if cliente_id:
         where.append("v.cliente_id = %s"); params.append(int(cliente_id))
     rows = db.execute(_SELECT + "WHERE " + " AND ".join(where)
                       + " ORDER BY v.data, v.hora NULLS FIRST, v.id LIMIT %s", params + [limite]).fetchall()
-    curvas = curvas_atuais(db, {r["cliente_id"] for r in rows})
-    ref = hoje()
-    return [_serialize(r, curvas, ref) for r in rows]
+    return _serializar(db, rows)
+
+
+def _mes_esperado(regras: list[dict], ref: date) -> date | None:
+    """Primeiro dia do último mês com visita presencial prevista ANTES do mês atual (até 12 meses atrás)."""
+    meses = next((r["meses"] for r in regras if r["tipo"] == TIPO_VISITA), None)
+    if not meses:
+        return None
+    for volta in range(1, 13):
+        m = somar_meses(date(ref.year, ref.month, 1), -volta)
+        if m.month in meses:
+            return m
+    return None
 
 
 def resumo_cliente(db, cliente_id: int) -> dict:
     """Dados de visita mostrados no cadastro do cliente (tudo calculado a partir da agenda)."""
     cfg = load_config(db)
-    c = db.execute("SELECT ultima_visita_realizada FROM clientes WHERE id = %s", (cliente_id,)).fetchone()
+    c = db.execute("SELECT regiao1, ultima_visita_realizada FROM clientes WHERE id = %s", (cliente_id,)).fetchone()
     curva = curvas_atuais(db, [cliente_id]).get(cliente_id)
     ref = hoje()
-    historico = [_serialize(r, {cliente_id: curva}, ref) for r in db.execute(
-        _SELECT + "WHERE v.cliente_id = %s ORDER BY v.data DESC, v.hora DESC NULLS LAST, v.id DESC", (cliente_id,))]
-    proxima = next((v for v in sorted(historico, key=lambda v: (v["data"], v["hora"] or ""))
-                    if v["status"] == "agendada"), None)
-    realizadas = sum(1 for v in historico if v["status"] == "realizada")
-    intervalo = cfg["intervalo_meses"].get(curva) if curva else None
-    iniciais = cfg["visitas_iniciais_manuais"]
+    rows = db.execute(_SELECT + "WHERE v.cliente_id = %s ORDER BY v.data DESC, v.hora DESC NULLS LAST, v.id DESC",
+                      (cliente_id,)).fetchall()
+    historico = [_serialize(r, {cliente_id: curva}, ref, cfg["tipos"]) for r in rows]
+    agendadas = sorted((v for v in historico if v["status"] == "agendada"), key=lambda v: (v["data"], v["hora"] or ""))
+    regras = regras_do_cliente(cfg, c["regiao1"] if c else None, curva)
     ultima = c["ultima_visita_realizada"] if c else None
-    prevista = somar_meses(date.fromisoformat(ultima), intervalo).isoformat() if ultima and intervalo else None
-    return {"ultima_visita_realizada": ultima, "proxima_visita": proxima, "curva_atual": curva,
-            "frequencia_meses": intervalo, "visitas_realizadas": realizadas,
-            "visitas_iniciais_manuais": iniciais,
-            "automatico_ativo": bool(intervalo and iniciais is not None and realizadas >= iniciais and ultima),
-            "proxima_prevista": prevista,
-            "fora_do_intervalo": bool(prevista and prevista < ref.isoformat()),
+    esperado = _mes_esperado(regras, ref)
+    return {"ultima_visita_realizada": ultima, "regiao1": c["regiao1"] if c else None, "curva_atual": curva,
+            "proxima_visita": next((v for v in agendadas if v["tipo"] == TIPO_VISITA), None),
+            "proxima_tarefa": agendadas[0] if agendadas else None,
+            "regras": regras, "automatico_ativo": bool(regras),
+            "mes_esperado": esperado.isoformat()[:7] if esperado else None,
+            "fora_do_intervalo": bool(esperado and (not ultima or ultima < esperado.isoformat())),
             "historico": historico}
 
 
@@ -233,6 +365,11 @@ def _limpar(body: dict, parcial: bool) -> tuple[dict, dict]:
         if st not in STATUS:
             erros["status"] = "Status inválido."
         v["status"] = st
+    if not parcial or "tipo" in body:
+        tp = body.get("tipo") or TIPO_VISITA
+        if tp not in TIPOS_PADRAO:
+            erros["tipo"] = "Tipo de tarefa inválido."
+        v["tipo"] = tp
     if "realizada_em" in body and body.get("realizada_em"):
         d = _data(body.get("realizada_em"))
         if d is None:
@@ -245,7 +382,7 @@ def _limpar(body: dict, parcial: bool) -> tuple[dict, dict]:
 
 
 def _data_realizacao(valores: dict, data_visita: str) -> str:
-    """Data registrada automaticamente ao concluir: a data da visita (se já passou) ou hoje."""
+    """Data registrada automaticamente ao concluir: a data da tarefa (se já passou) ou hoje."""
     if valores.get("realizada_em"):
         return valores["realizada_em"]
     return min(data_visita, hoje().isoformat())
@@ -253,7 +390,8 @@ def _data_realizacao(valores: dict, data_visita: str) -> str:
 
 def _atualizar_ultima(db, cliente_id: int) -> None:
     db.execute("UPDATE clientes SET ultima_visita_realizada = (SELECT MAX(realizada_em) FROM visitas "
-               "WHERE cliente_id = %s AND status = 'realizada') WHERE id = %s", (cliente_id, cliente_id))
+               "WHERE cliente_id = %s AND status = 'realizada' AND tipo = %s) WHERE id = %s",
+               (cliente_id, TIPO_VISITA, cliente_id))
 
 
 def criar(db, body: dict) -> int:
@@ -264,23 +402,22 @@ def criar(db, body: dict) -> int:
         cliente_id = int(body.get("cliente_id"))
     except (TypeError, ValueError):
         cliente_id = None
-    cliente = db.execute("SELECT id, vendedor FROM clientes WHERE id = %s", (cliente_id,)).fetchone() if cliente_id else None
+    cliente = db.execute("SELECT id FROM clientes WHERE id = %s", (cliente_id,)).fetchone() if cliente_id else None
     if cliente is None:
         erros["cliente_id"] = "Selecione um cliente cadastrado."
     if v.get("status") == "realizada" and v.get("data") and v["data"] > hoje().isoformat():
-        erros["status"] = "Uma visita com data futura não pode estar realizada."
+        erros["status"] = "Uma tarefa com data futura não pode estar realizada."
     if erros:
         raise VisitaErro("Corrija os campos destacados.", erros)
     realizada_em = _data_realizacao(v, v["data"]) if v["status"] == "realizada" else None
     stamp = now()
     novo = db.execute(
-        "INSERT INTO visitas (cliente_id, data, hora, vendedor, observacoes, status, origem, realizada_em, "
-        "criado_em, atualizado_em) VALUES (%s, %s, %s, %s, %s, %s, 'manual', %s, %s, %s) RETURNING id",
-        (cliente_id, v["data"], v["hora"], v["vendedor"], v["observacoes"], v["status"], realizada_em,
+        "INSERT INTO visitas (cliente_id, data, hora, vendedor, observacoes, status, origem, tipo, realizada_em, "
+        "criado_em, atualizado_em) VALUES (%s, %s, %s, %s, %s, %s, 'manual', %s, %s, %s, %s) RETURNING id",
+        (cliente_id, v["data"], v["hora"], v["vendedor"], v["observacoes"], v["status"], v["tipo"], realizada_em,
          stamp, stamp)).fetchone()[0]
-    if realizada_em:
+    if realizada_em and v["tipo"] == TIPO_VISITA:
         _atualizar_ultima(db, cliente_id)
-    sincronizar(db, [cliente_id])
     return novo
 
 
@@ -289,90 +426,111 @@ def atualizar(db, visita_id: int, body: dict) -> None:
         raise VisitaErro("Dados inválidos.")
     atual = get(db, visita_id)
     if atual is None:
-        raise VisitaErro("Visita não encontrada.", status=404)
+        raise VisitaErro("Tarefa não encontrada.", status=404)
     if "cliente_id" in body and body["cliente_id"] not in (None, "") and int(body["cliente_id"]) != atual["cliente_id"]:
-        raise VisitaErro("O cliente de uma visita não pode ser trocado. Cancele esta e agende outra.")
+        raise VisitaErro("O cliente de uma tarefa não pode ser trocado. Cancele esta e agende outra.")
     v, erros = _limpar(body, parcial=True)
     if atual["status"] == "realizada":
-        # visita concluída: o histórico é preservado; só as observações podem ser completadas
-        mudou = {k for k in v if k != "observacoes" and v[k] != atual[k]}
-        if mudou:
-            raise VisitaErro("Esta visita já foi realizada e não pode ser alterada nem substituída "
+        # tarefa concluída: o histórico é preservado; só as observações podem ser completadas
+        if {k for k in v if k != "observacoes" and v[k] != atual[k]}:
+            raise VisitaErro("Esta tarefa já foi realizada e não pode ser alterada nem substituída "
                              "(somente as observações).", status=409)
     if erros:
         raise VisitaErro("Corrija os campos destacados.", erros)
-    novo = {k: v.get(k, atual[k]) for k in ("data", "hora", "vendedor", "observacoes", "status")}
-    # concluir antes da data agendada é permitido (a visita foi feita antes): a data da realização nunca é futura
+    novo = {k: v.get(k, atual[k]) for k in ("data", "hora", "vendedor", "observacoes", "status", "tipo")}
+    # concluir antes da data agendada é permitido (foi feita antes): a data da realização nunca é futura
     concluiu = atual["status"] != "realizada" and novo["status"] == "realizada"
     realizada_em = _data_realizacao(v, novo["data"]) if concluiu else atual["realizada_em"]
-    origem = atual["origem"]
-    if origem == "automatica" and any(novo[k] != atual[k] for k in ("data", "hora", "vendedor")):
-        origem = "manual"   # o usuário assumiu esta visita: o agendamento automático não a altera mais
-    db.execute("UPDATE visitas SET data = %s, hora = %s, vendedor = %s, observacoes = %s, status = %s, origem = %s, "
-               "realizada_em = %s, atualizado_em = %s WHERE id = %s",
-               (novo["data"], novo["hora"], novo["vendedor"], novo["observacoes"], novo["status"], origem,
-                realizada_em, now(), visita_id))
-    if concluiu:
+    ajustada = bool(atual["ajustada"]) or (atual["origem"] == "automatica"
+                                           and any(novo[k] != atual[k] for k in ("data", "hora", "vendedor", "tipo")))
+    db.execute("UPDATE visitas SET data = %s, hora = %s, vendedor = %s, observacoes = %s, status = %s, tipo = %s, "
+               "ajustada = %s, realizada_em = %s, atualizado_em = %s WHERE id = %s",
+               (novo["data"], novo["hora"], novo["vendedor"], novo["observacoes"], novo["status"], novo["tipo"],
+                ajustada, realizada_em, now(), visita_id))
+    if concluiu and novo["tipo"] == TIPO_VISITA:
         _atualizar_ultima(db, atual["cliente_id"])
-    sincronizar(db, [atual["cliente_id"]])
 
 
 def sincronizar(db, cliente_ids=None) -> dict:
-    """Gera ou recalcula a próxima visita automática dos clientes (todos, ou os informados).
+    """Gera as tarefas automáticas pela tabela região × curva × tipo × meses (todos os clientes ou os informados).
 
-    Cria só quando o cliente não tem nenhuma visita agendada; recalcula a automática pendente quando a data
-    prevista mudou (outra curva, outro intervalo ou nova visita realizada). Nunca mexe em visita manual nem em
-    visitas já concluídas, canceladas ou não realizadas."""
-    out = {"criadas": 0, "recalculadas": 0}
+    Idempotente: nunca duplica (cliente × tipo × mês). Retira só tarefas automáticas futuras, agendadas e não
+    ajustadas que deixaram de valer (curva, região ou regra mudou) e acerta a data delas se o dia útil mudou."""
+    out = {"criadas": 0, "removidas": 0, "remarcadas": 0}
     cfg = load_config(db)
-    iniciais = cfg["visitas_iniciais_manuais"]
-    if iniciais is None or not any(cfg["intervalo_meses"].values()):
-        return out
-    sql = ("SELECT c.id, c.vendedor, c.ultima_visita_realizada, "
-           "(SELECT COUNT(*) FROM visitas v WHERE v.cliente_id = c.id AND v.status = 'realizada') AS realizadas "
-           "FROM clientes c WHERE c.ultima_visita_realizada IS NOT NULL")
-    params: list = []
+    idx = _indice_regras(cfg)
+    ref = hoje()
+    hoje_s = ref.isoformat()
+    inicio = date(ref.year, ref.month, 1)
+    competencias = [somar_meses(inicio, i) for i in range(int(cfg["horizonte_meses"]))]
+    comp_ini = inicio.isoformat()[:7]
+
+    filtro, params = "", []
     if cliente_ids is not None:
         ids = [int(i) for i in cliente_ids if i]
         if not ids:
             return out
-        sql += " AND c.id = ANY(%s)"
-        params.append(ids)
-    clientes = db.execute(sql, params).fetchall()
+        filtro, params = " WHERE id = ANY(%s)", [ids]
+    clientes = db.execute("SELECT id, vendedor, regiao1 FROM clientes" + filtro, params).fetchall()
     if not clientes:
         return out
     ids = [c["id"] for c in clientes]
     curvas = curvas_atuais(db, ids)
-    pendentes: dict[int, list] = {}
-    for r in db.execute("SELECT id, cliente_id, origem, data, previsto, curva FROM visitas "
-                        "WHERE status = 'agendada' AND cliente_id = ANY(%s)", (ids,)).fetchall():
-        pendentes.setdefault(r["cliente_id"], []).append(r)
-    ref, stamp = hoje(), now()
+
+    desejadas: dict[tuple, dict] = {}
     for c in clientes:
         curva = curvas.get(c["id"])
-        intervalo = cfg["intervalo_meses"].get(curva) if curva else None
-        if not intervalo or c["realizadas"] < iniciais:
+        for tipo, meses in idx.get((_chave_regiao(c["regiao1"]), curva), []) if curva else []:
+            for m in competencias:
+                if m.month in meses:
+                    comp = m.isoformat()[:7]
+                    desejadas[(c["id"], tipo, comp)] = {
+                        "cliente_id": c["id"], "tipo": tipo, "competencia": comp, "curva": curva,
+                        "regiao": c["regiao1"], "vendedor": c["vendedor"],
+                        # mês em curso com o dia útil já passado: a tarefa nasce para hoje (não nasce atrasada)
+                        "data": max(dia_util(m.year, m.month, int(cfg["dia_util"])).isoformat(), hoje_s)}
+
+    existentes = db.execute(
+        "SELECT id, cliente_id, tipo, competencia, origem, ajustada, status, data, curva, regiao FROM visitas "
+        "WHERE cliente_id = ANY(%s) AND (competencia >= %s OR (origem = 'manual' AND data >= %s))",
+        (ids, comp_ini, comp_ini + "-01")).fetchall()
+    automaticas = {(r["cliente_id"], r["tipo"], r["competencia"]): r for r in existentes if r["origem"] == "automatica"}
+    # qualquer tarefa lançada pelo usuário no mês (inclusive cancelada) vale pela do sistema daquele tipo e mês
+    manuais = {(r["cliente_id"], r["tipo"], r["data"][:7]) for r in existentes if r["origem"] == "manual"}
+
+    novas = [d for k, d in desejadas.items() if k not in automaticas and k not in manuais]
+    remover, remarcar = [], []
+    for k, r in automaticas.items():
+        intocada = r["status"] == "agendada" and not r["ajustada"] and r["data"] >= hoje_s
+        if not intocada:
             continue
-        previsto = somar_meses(date.fromisoformat(c["ultima_visita_realizada"]), intervalo).isoformat()
-        data = max(previsto, ref.isoformat())
-        pend = pendentes.get(c["id"], [])
-        if any(p["origem"] == "manual" for p in pend):
-            continue                      # já há visita agendada pelo usuário: não cria nem altera nada
-        auto = [p for p in pend if p["origem"] == "automatica"]
-        if auto:
-            p = auto[0]
-            if p["previsto"] != previsto:  # curva/intervalo/última visita mudou: segue a nova frequência
-                db.execute("UPDATE visitas SET data = %s, previsto = %s, curva = %s, atualizado_em = %s "
-                           "WHERE id = %s AND status = 'agendada' AND origem = 'automatica'",
-                           (data, previsto, curva, stamp, p["id"]))
-                out["recalculadas"] += 1
-            continue
-        criada = db.execute(
-            "INSERT INTO visitas (cliente_id, data, hora, vendedor, observacoes, status, origem, previsto, curva, "
-            "criado_em, atualizado_em) VALUES (%s, %s, NULL, %s, NULL, 'agendada', 'automatica', %s, %s, %s, %s) "
-            "ON CONFLICT DO NOTHING RETURNING id",
-            (c["id"], data, c["vendedor"], previsto, curva, stamp, stamp)).fetchone()
-        out["criadas"] += 1 if criada else 0
+        if k not in desejadas or k in manuais:     # regra não vale mais, ou o usuário lançou a sua no mês
+            remover.append(r["id"])
+        else:
+            d = desejadas[k]
+            nova_data = d["data"] if d["data"] != r["data"] and d["data"] >= hoje_s else r["data"]
+            if (nova_data, d["curva"], d["regiao"]) != (r["data"], r["curva"], r["regiao"]):
+                # continua valendo pela regra nova: acerta a data (dia útil) e a curva/região de referência
+                remarcar.append({"id": r["id"], "data": nova_data, "curva": d["curva"], "regiao": d["regiao"],
+                                 "remarcada": nova_data != r["data"]})
+    stamp = now()
+    if remover:
+        db.execute("DELETE FROM visitas WHERE id = ANY(%s) AND origem = 'automatica' AND status = 'agendada' "
+                   "AND NOT ajustada", (remover,))
+    if remarcar:
+        db.execute("UPDATE visitas v SET data = x.data, curva = x.curva, regiao = x.regiao, atualizado_em = %s "
+                   "FROM jsonb_to_recordset(%s::jsonb) AS x(id bigint, data text, curva text, regiao text) "
+                   "WHERE v.id = x.id", (stamp, json.dumps(remarcar, ensure_ascii=False)))
+    if novas:
+        cur = db.execute(
+            "INSERT INTO visitas (cliente_id, data, hora, vendedor, observacoes, status, origem, tipo, competencia, "
+            "curva, regiao, ajustada, criado_em, atualizado_em) "
+            "SELECT x.cliente_id, x.data, NULL, x.vendedor, NULL, 'agendada', 'automatica', x.tipo, x.competencia, "
+            "x.curva, x.regiao, false, %s, %s FROM jsonb_to_recordset(%s::jsonb) AS x(cliente_id bigint, data text, "
+            "vendedor text, tipo text, competencia text, curva text, regiao text) "
+            "ON CONFLICT DO NOTHING RETURNING id", (stamp, stamp, json.dumps(novas, ensure_ascii=False)))
+        out["criadas"] = len(cur.fetchall())
+    out["removidas"], out["remarcadas"] = len(remover), sum(1 for x in remarcar if x["remarcada"])
     return out
 
 
@@ -385,40 +543,43 @@ def alertas(db) -> dict:
     ate = (ref + timedelta(days=int(cfg["dias_proximas"] or 7))).isoformat()
 
     def lista(where, params):
-        rows = db.execute(_SELECT + "WHERE " + where + " ORDER BY v.data, v.hora NULLS FIRST LIMIT %s",
-                          params + [LIMITE_ALERTAS]).fetchall()
-        curvas = curvas_atuais(db, {r["cliente_id"] for r in rows})
-        return [_serialize(r, curvas, ref) for r in rows]
+        return _serializar(db, db.execute(_SELECT + "WHERE " + where + " ORDER BY v.data, v.hora NULLS FIRST LIMIT %s",
+                                          params + [LIMITE_ALERTAS]).fetchall())
 
     proximas = lista("v.status = 'agendada' AND v.data >= %s AND v.data <= %s", [hoje_s, ate])
     atrasadas = lista("v.status = 'agendada' AND v.data < %s", [hoje_s])
+    total_atrasadas = db.execute("SELECT COUNT(*) FROM visitas WHERE status = 'agendada' AND data < %s",
+                                 (hoje_s,)).fetchone()[0]
+    total_proximas = db.execute("SELECT COUNT(*) FROM visitas WHERE status = 'agendada' AND data >= %s AND data <= %s",
+                                (hoje_s, ate)).fetchone()[0]
     curvas = curvas_atuais(db)
     sem_visita = []
     if cfg["meses_sem_visita"]:
-        limite = somar_meses(ref, -int(cfg["meses_sem_visita"])).isoformat()
+        limite = (somar_meses(date(ref.year, ref.month, 1), -int(cfg["meses_sem_visita"]))
+                  .replace(day=min(ref.day, 28))).isoformat()
         sem_visita = [_cliente(r, curvas) for r in db.execute(
-            "SELECT id, codigo, coalesce(nome_fantasia, razao_social) AS nome, vendedor, ultima_visita_realizada "
-            "FROM clientes WHERE ultima_visita_realizada < %s ORDER BY ultima_visita_realizada LIMIT %s",
-            (limite, LIMITE_ALERTAS)).fetchall()]
+            "SELECT id, codigo, coalesce(nome_fantasia, razao_social) AS nome, vendedor, regiao1, "
+            "ultima_visita_realizada FROM clientes WHERE ultima_visita_realizada < %s "
+            "ORDER BY ultima_visita_realizada LIMIT %s", (limite, LIMITE_ALERTAS)).fetchall()]
+    # A+ e A fora do intervalo: pela regra da região/curva (meses de visita presencial) e pela última visita realizada
     fora = []
-    alvo = {c: cfg["intervalo_meses"][c] for c in ("A+", "A") if cfg["intervalo_meses"].get(c)}
-    if alvo:
-        ids = [i for i, cl in curvas.items() if cl in alvo]
-        if ids:
-            for r in db.execute("SELECT id, codigo, coalesce(nome_fantasia, razao_social) AS nome, vendedor, "
-                                "ultima_visita_realizada FROM clientes WHERE id = ANY(%s)", (ids,)).fetchall():
-                ultima = r["ultima_visita_realizada"]
-                prevista = somar_meses(date.fromisoformat(ultima), alvo[curvas[r["id"]]]).isoformat() if ultima else None
-                if prevista is None or prevista < hoje_s:
-                    fora.append({**_cliente(r, curvas), "prevista": prevista,
-                                 "intervalo_meses": alvo[curvas[r["id"]]]})
-        fora.sort(key=lambda x: (x["curva_atual"] != "A+", x["prevista"] or "", x["nome"] or ""))
+    ids = [i for i, cl in curvas.items() if cl in ("A+", "A")]
+    if ids:
+        for r in db.execute("SELECT id, codigo, coalesce(nome_fantasia, razao_social) AS nome, vendedor, regiao1, "
+                            "ultima_visita_realizada FROM clientes WHERE id = ANY(%s)", (ids,)).fetchall():
+            esperado = _mes_esperado(regras_do_cliente(cfg, r["regiao1"], curvas[r["id"]]), ref)
+            ultima = r["ultima_visita_realizada"]
+            if esperado and (not ultima or ultima < esperado.isoformat()):
+                fora.append({**_cliente(r, curvas), "mes_esperado": esperado.isoformat()[:7]})
+        fora.sort(key=lambda x: (x["curva_atual"] != "A+", x["ultima_visita_realizada"] or "", x["nome"] or ""))
     return {"hoje": hoje_s, "dias_proximas": cfg["dias_proximas"], "meses_sem_visita": cfg["meses_sem_visita"],
-            "proximas": proximas, "atrasadas": atrasadas,
+            "proximas": proximas, "atrasadas": atrasadas, "total_proximas": total_proximas,
+            "total_atrasadas": total_atrasadas,
             "sem_visita": sem_visita, "fora_intervalo": fora[:LIMITE_ALERTAS], "total_fora_intervalo": len(fora),
-            "intervalos_configurados": bool(alvo)}
+            "regras_configuradas": bool(cfg["regras"])}
 
 
 def _cliente(r, curvas) -> dict:
     return {"cliente_id": r["id"], "codigo": r["codigo"], "nome": r["nome"], "vendedor": r["vendedor"],
-            "ultima_visita_realizada": r["ultima_visita_realizada"], "curva_atual": curvas.get(r["id"])}
+            "regiao1": r["regiao1"], "ultima_visita_realizada": r["ultima_visita_realizada"],
+            "curva_atual": curvas.get(r["id"])}

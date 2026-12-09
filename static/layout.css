@@ -385,3 +385,21 @@ dialog.modal { border-radius: 12px; max-height: calc(100vh - 32px); width: calc(
   .cal-add { opacity: 1; } .cal-nav h2 { font-size: 15px; } .cal-filtros, .cal-filtros select { width: 100%; }
 }
 .curva-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+
+/* Rodada 21 — tipos de tarefa (● presencial, ◆ WhatsApp, ✉ HOMIO) e regras por meses */
+.vis-tipo { display: inline-block; min-width: 1em; text-align: center; font-weight: 700; }
+.tp-presencial { color: #1d4ed8; } .tp-whatsapp { color: #15803d; } .tp-homio { color: #b45309; }
+.cal-resumo { display: flex; flex-wrap: wrap; gap: 2px 8px; width: 100%; border: 0; background: var(--surface-2, #f1f5f9);
+  border-radius: 4px; padding: 3px 5px; font-size: 12px; font-weight: 600; cursor: pointer; text-align: left; }
+.cal-resumo-atras { color: #b91c1c; font-weight: 600; }
+.cal-dia-acoes { display: flex; align-items: center; gap: 12px; }
+.agenda-regras { width: 100%; border-collapse: collapse; font-size: 13px; }
+.agenda-regras th, .agenda-regras td { padding: 4px 6px; border-bottom: 1px solid var(--border, #e5e7eb); text-align: left; }
+.agenda-regras .rg-mes { text-align: center; width: 34px; padding: 4px 2px; }
+.agenda-regras .rg-regiao { min-width: 140px; width: 100%; }
+.agenda-regras .rg-erro td { border-bottom: 0; padding-top: 0; }
+.agenda-sub { font-size: 14px; margin: 18px 0 4px; }
+.agenda-grade textarea { width: 100%; margin-top: 4px; }
+.vis-freq b { font-weight: 500; font-size: 13px; line-height: 1.5; }
+@media (max-width: 640px) { .cal-resumo { font-size: 0; padding: 0; height: 6px; background: #93c5fd; } }
+.agenda-regras .rg-m { width: 16px; height: 16px; min-height: 0; padding: 0; margin: 0; accent-color: var(--primary, #2563eb); }

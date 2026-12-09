@@ -186,7 +186,7 @@ Cobertura principal:
 - `tests/test_app.py`: cadastro, edição, exclusão, importação, duplicidades, classificação (101 testes originais, com o ajuste de chamada descrito no HANDOFF).
 - `tests/test_formatos_reais.py`: formatos dos arquivos reais (17).
 - `tests/test_duas_planilhas.py`: importação com duas planilhas e mapeamentos padrão.
-- `tests/test_visitas.py`: rodada 20 — agenda de visitas (cadastro, conclusão, última visita, histórico, automação pela curva, mudança de curva, cancelamento, duplicidade, alertas).
+- `tests/test_visitas.py`: rodadas 20 e 21 — agenda de visitas e tarefas (tabela oficial da Zona Leste, tipos, dias úteis, cadastro, conclusão, última visita, histórico, mudança de curva/região/regra, cancelamento, duplicidade, alertas).
 - `tests/test_regras_importacao.py`: rodada 19 — duas planilhas obrigatórias, bloqueios (contrato sem cliente, documento inválido, vínculo incorreto), tudo ou nada e clientes sem CPF/CNPJ cadastrados pelo nome.
 - `tests/test_curva_observacoes.py`: Curva ABC configurável e observações de clientes e contratos.
 - `tests/test_migracao.py`: migração do SQLite antigo (`tests/fixtures/etapa1.db`) para o PostgreSQL.
@@ -303,38 +303,48 @@ cliente ou pelo botão "Classificar agora" / "Reclassificar carteira agora" (`cl
 - Planilhas reais (banco de teste, 1.274 clientes): tipo 1.274/0 pendentes; segmento 1.196/78; contabilidade
   1.047/227; Região 1 509/765 (bairros sem regra); Região 2 1.248/26 (sem bairro); 484 contratados, 790 sem contrato.
 
-## Calendário de visitas (agenda e agendamento automático pela curva)
+## Calendário de visitas e tarefas (tabela oficial de meses por região e curva)
 
-Menu **Calendário**. Visitas gravadas no banco (tabela `visitas`), ligadas ao cliente e ao vendedor responsável (o mesmo
+Menu **Calendário**. Tarefas gravadas no banco (tabela `visitas`), ligadas ao cliente e ao vendedor responsável (o mesmo
 texto do campo *Vendedor* do cadastro; não há tabela de vendedores). Nada é guardado no navegador.
 
-- **Vistas:** mês (dias com visitas destacados; clique no dia para ver e adicionar), dia e lista de tarefas agendadas.
-  Filtros por vendedor e status (inclusive "Atrasadas"). Funciona no celular.
-- **Visita:** cliente (busca por nome, código ou CNPJ), data e horário, vendedor, observações e status
+- **Tipos de tarefa:** ● visita presencial, ◆ contato por WhatsApp, ✉ ação HOMIO. O significado da ação HOMIO não é
+  presumido: nome e descrição de cada tipo são editáveis em Configurações.
+- **Vistas:** mês (dias com muitas tarefas mostram o total por tipo; clique no dia para ver e adicionar), dia e lista de
+  tarefas do mês. Filtros por tipo, vendedor e status (inclusive "Atrasadas"). Funciona no celular.
+- **Tarefa:** cliente (busca por nome, código ou CNPJ), tipo, data e horário, vendedor, observações e status
   (Agendada, Realizada, Cancelada, Não realizada).
-- **Realizada:** grava a data da realização (a data da visita, ou hoje se ela ainda não tinha chegado; pode ser
-  informada, nunca futura) e atualiza **Última visita realizada** do cliente. Os outros status não mexem nesse campo.
-  Visita realizada não é alterada nem substituída (só as observações) e nenhuma visita é apagada: cancelar é um status.
-- **Frequência por curva** (Configurações > *Frequência de visitas*): meses entre visitas de A+, A, B e C e quantas
-  visitas iniciais são feitas à mão antes da automação. **O sistema não tinha frequência definida e nenhuma é
-  presumida:** sem configuração, nada é gerado automaticamente.
-- **Agendamento automático:** próxima visita = última visita realizada + intervalo da **curva atual** (classificação
-  no mês de referência mais recente, a mesma da lista de clientes). Criada ao concluir uma visita e recalculada quando a
-  curva muda (importação, edição do valor do mês, faixas da Curva ABC) ou quando a frequência muda. Se a data prevista
-  já passou, a visita fica para hoje. O botão *Atualizar automáticas* roda a mesma regra para toda a carteira.
-- **Sem duplicidade:** só cria quando o cliente não tem nenhuma visita agendada; visita agendada pelo usuário nunca é
-  alterada; visita automática que o usuário edita (data, horário, vendedor) passa a ser manual. No banco, um índice
-  único impede duas automáticas pendentes para o mesmo cliente. O histórico nunca muda com a troca de curva.
-- **Alertas:** visitas próximas (próximos N dias, configurável), atrasadas (agendadas com data passada), clientes sem
-  visita realizada há mais de N meses (configurável; vazio = desligado) e clientes A+ e A fora do intervalo esperado
-  (inclui os nunca visitados), com botão para agendar.
-- **Ficha do cliente:** última visita realizada, próxima visita agendada, curva atual, frequência configurada,
-  situação do agendamento automático e histórico completo (data, vendedor, status, observações).
-- **API:** `GET/POST /api/visitas`, `PUT /api/visitas/<id>` (sem DELETE), `GET /api/visitas/alertas`,
-  `POST /api/visitas/sincronizar`, `GET/PUT /api/configuracoes/visitas`. Todas exigem login, como o resto do sistema.
+- **Realizada:** grava a data da realização (a data da tarefa, ou hoje se ela ainda não tinha chegado; pode ser
+  informada, nunca futura). **Só a visita presencial** atualiza a *Última visita realizada* do cliente; WhatsApp e HOMIO
+  ficam no histórico. Tarefa realizada não é alterada nem substituída (só as observações) e tarefa lançada pelo usuário
+  não é apagada: cancelar é um status.
+- **Regras (Configurações > *Frequência de visitas e tarefas*):** região × curva × tipo × meses marcados. Vem com a
+  **tabela oficial da Zona Leste**: A+ presencial todo mês; A presencial jan/mar/mai/jul/set/nov; B presencial
+  jan/abr/jul/out; B WhatsApp fev/mar/mai/jun/ago/set/nov; C ação HOMIO jan/mar/mai/jul/set/nov. Meses sem marcação
+  ficam vazios; as demais regiões não têm regra até serem incluídas. Sem intervalos genéricos.
+- **Geração automática:** para cada mês marcado dentro do horizonte (padrão 12 meses a partir do mês atual), uma tarefa
+  no N-ésimo dia útil do mês (padrão 1º; seg–sex fora feriados nacionais fixos e Sexta-feira Santa; feriados locais não
+  entram). No mês em curso, se esse dia já passou, a tarefa nasce para hoje. Região = Região 1 do cadastro (pelo CEP);
+  curva = classificação no mês de referência mais recente (a mesma da lista de clientes). Roda ao salvar cliente,
+  importar, mudar as faixas da Curva ABC, salvar as regras, lançar/editar tarefa ou pelo botão *Gerar tarefas automáticas*.
+- **Sem duplicidade:** no máximo uma tarefa automática por cliente × tipo × mês (regra + índice único no banco). Se o
+  usuário lança uma tarefa do mesmo tipo no mês, a automática ainda não tocada daquele mês é retirada. Automática que o
+  usuário edita (tipo, data, horário, vendedor) fica *ajustada* e o sistema não mexe mais nela; automática cancelada ou
+  não realizada não é recriada.
+- **Mudança de curva, região ou regra:** só as automáticas futuras ainda não tocadas que deixaram de valer são retiradas
+  e as da regra nova são geradas. Realizadas, canceladas, não realizadas, ajustadas e de meses passados ficam como estão.
+- **Alertas:** tarefas próximas (próximos N dias, configurável), atrasadas (agendadas com data passada), clientes sem
+  visita presencial há mais de N meses (configurável; vazio = desligado) e clientes A+ e A cuja visita presencial
+  prevista pela regra (último mês marcado antes do mês atual) não foi realizada, inclusive os nunca visitados.
+- **Ficha do cliente:** última visita realizada, próxima visita agendada (e próxima tarefa de outro tipo), curva atual e
+  região, regras que valem para o cliente e histórico completo (data, tipo, vendedor, status, observações).
+- **API:** `GET/POST /api/visitas` (filtros `de`, `ate`, `status`, `tipo`, `vendedor`, `cliente_id`),
+  `PUT /api/visitas/<id>` (sem DELETE), `GET /api/visitas/alertas`, `POST /api/visitas/sincronizar`,
+  `GET/PUT /api/configuracoes/visitas`. Todas exigem login, como o resto do sistema.
 - **Banco:** tabela `visitas` e coluna `clientes.ultima_visita_realizada` (só adições). No Supabase, aplicar
-  `scripts/migrar_schema.py` e a seção 6c de `scripts/supabase_cloudflare.sql` (permissões do `app_clientes` sem DELETE
-  na tabela de visitas, RLS e política) ANTES de publicar o Worker.
+  `scripts/migrar_schema.py` e a seção 6c de `scripts/supabase_cloudflare.sql` ANTES de publicar o Worker. O
+  `app_clientes` recebe DELETE em `visitas`, mas uma política restritiva só deixa apagar tarefa automática agendada e
+  não ajustada.
 
 ## Importação de clientes e contratos (tela própria)
 

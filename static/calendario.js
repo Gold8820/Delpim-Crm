@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Calendário — agenda de visitas (visão mês, dia e lista), alertas, cadastro de visita,
-   frequência por curva (Configurações) e bloco de visitas na ficha do cliente.
+   Calendário — agenda de visitas e tarefas (visão mês, dia e lista), alertas, cadastro de tarefa,
+   regras de frequência por região × curva × tipo × meses (Configurações) e bloco de visitas na ficha.
    Tudo é gravado no banco (API /api/visitas); nada fica guardado no navegador.
    Usa os utilitários globais de app.js ($, $$, api, esc, toast, badge).
    ========================================================================== */
@@ -8,17 +8,24 @@
   const DIAS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
   const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro",
     "outubro", "novembro", "dezembro"];
+  const MESES_ABREV = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
   const STATUS = { agendada: "Agendada", realizada: "Realizada", cancelada: "Cancelada", nao_realizada: "Não realizada" };
+  const TIPOS = { presencial: { simbolo: "●", rotulo: "Visita presencial" }, whatsapp: { simbolo: "◆", rotulo: "Contato por WhatsApp" },
+    homio: { simbolo: "✉", rotulo: "Ação HOMIO" } };
+  const CURVAS = ["A+", "A", "B", "C"];
   const pad = (n) => String(n).padStart(2, "0");
   const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const deIso = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
   const dataBR = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : "—");
+  const mesBR = (s) => (s ? `${MESES_ABREV[+s.slice(5, 7) - 1]}/${s.slice(0, 4)}` : "—");
   const diaLongo = (s) => { const d = deIso(s); return `${DIAS[d.getDay()]}, ${d.getDate()} de ${MESES[d.getMonth()]} de ${d.getFullYear()}`; };
   const curvaBadge = (c) => (c ? badge(c) : `<span class="badge cls-none">Sem curva</span>`);
   const statusPill = (v) => `<span class="vis-status st-${v.atrasada ? "atrasada" : v.status}">${v.atrasada ? "Atrasada" : esc(v.status_rotulo || STATUS[v.status])}</span>`;
+  const rotuloTipo = (t) => (cal.tipos[t] && cal.tipos[t].rotulo) || (TIPOS[t] && TIPOS[t].rotulo) || t;
+  const tipoTag = (v) => `<span class="vis-tipo tp-${esc(v.tipo)}" title="${esc(v.tipo_rotulo || rotuloTipo(v.tipo))}">${TIPOS[v.tipo] ? TIPOS[v.tipo].simbolo : ""}</span>`;
 
-  const cal = { vista: "mes", ref: null, dia: null, hoje: null, visitas: [], lista: [], alertas: null,
-    vendedor: "", status: "", carregando: false, alertaAberto: null };
+  const cal = { vista: "mes", ref: null, dia: null, hoje: null, visitas: [], lista: [], alertas: null, tipos: {},
+    vendedor: "", status: "", tipo: "", alertaAberto: null };
 
   /* --------------------------------------------------------------- carregamento */
   async function abrirCalendario() {
@@ -35,6 +42,7 @@
     if (cal.vista === "dia") return [cal.dia, cal.dia];
     const ini = new Date(cal.ref.getFullYear(), cal.ref.getMonth(), 1);
     const fim = new Date(cal.ref.getFullYear(), cal.ref.getMonth() + 1, 0);
+    if (cal.vista === "lista") return [iso(ini), iso(fim)];
     ini.setDate(ini.getDate() - ini.getDay());            // começa no domingo
     fim.setDate(fim.getDate() + (6 - fim.getDay()));       // termina no sábado
     return [iso(ini), iso(fim)];
@@ -43,9 +51,11 @@
   async function carregarVisitas() {
     const qs = new URLSearchParams();
     if (cal.vendedor) qs.set("vendedor", cal.vendedor);
+    if (cal.tipo) qs.set("tipo", cal.tipo);
     try {
       if (cal.vista === "lista") {
         qs.set("status", cal.status || "agendada");
+        if (cal.status !== "atrasada") { const [de, ate] = intervaloVisivel(); qs.set("de", de); qs.set("ate", ate); }
         const d = await api(`/api/visitas?${qs}`);
         cal.hoje = d.hoje; cal.lista = d.visitas;
       } else {
@@ -89,17 +99,20 @@
             <button type="button" class="tab" data-vista="lista" role="tab">Lista de tarefas</button>
           </div>
           <div class="cal-filtros">
+            <select id="cal-tipo" aria-label="Filtrar por tipo de tarefa"><option value="">Todos os tipos</option>
+              ${Object.entries(TIPOS).map(([k, t]) => `<option value="${k}"${k === cal.tipo ? " selected" : ""}>${t.simbolo} ${esc(rotuloTipo(k))}</option>`).join("")}</select>
             <select id="cal-vendedor" aria-label="Filtrar por vendedor"><option value="">Todos os vendedores</option>
               ${vendedores().map((v) => `<option${v === cal.vendedor ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>
             <select id="cal-status" aria-label="Filtrar por status"><option value="">Todos os status</option>
               ${Object.entries(STATUS).map(([k, r]) => `<option value="${k}"${k === cal.status ? " selected" : ""}>${r}</option>`).join("")}
               <option value="atrasada"${cal.status === "atrasada" ? " selected" : ""}>Atrasadas</option></select>
-            <button type="button" class="btn btn-sm" data-cal="sincronizar" title="Gera as próximas visitas automáticas pela curva (nunca duplica)">Atualizar automáticas</button>
-            <button type="button" class="btn btn-sm btn-primary" data-cal="nova">Nova visita</button>
+            <button type="button" class="btn btn-sm" data-cal="sincronizar" title="Gera as tarefas automáticas pelos meses de cada região e curva (nunca duplica)">Gerar tarefas automáticas</button>
+            <button type="button" class="btn btn-sm btn-primary" data-cal="nova">Nova tarefa</button>
           </div>
         </div>
         <div id="cal-corpo"></div>
       </section>`;
+    $("#cal-tipo").addEventListener("change", (e) => { cal.tipo = e.target.value; carregarVisitas(); });
     $("#cal-vendedor").addEventListener("change", (e) => { cal.vendedor = e.target.value; recarregar(); });
     $("#cal-status").addEventListener("change", (e) => { cal.status = e.target.value; carregarVisitas(); });
     box.querySelector(".cal-toolbar").addEventListener("click", onToolbar);
@@ -107,11 +120,13 @@
     $("#cal-alertas").addEventListener("click", onAlertas);
   }
 
+  const nomeMes = () => `${MESES[cal.ref.getMonth()][0].toUpperCase()}${MESES[cal.ref.getMonth()].slice(1)} de ${cal.ref.getFullYear()}`;
+
   function titulo() {
     if (cal.vista === "dia") return diaLongo(cal.dia);
-    if (cal.vista === "lista") return cal.status === "atrasada" ? "Visitas atrasadas"
-      : cal.status && cal.status !== "agendada" ? `Visitas: ${STATUS[cal.status]}` : "Visitas agendadas";
-    return `${MESES[cal.ref.getMonth()][0].toUpperCase()}${MESES[cal.ref.getMonth()].slice(1)} de ${cal.ref.getFullYear()}`;
+    if (cal.vista === "lista") return cal.status === "atrasada" ? "Tarefas atrasadas"
+      : `${cal.status && cal.status !== "agendada" ? `Tarefas: ${STATUS[cal.status]}` : "Tarefas agendadas"} · ${nomeMes()}`;
+    return nomeMes();
   }
 
   async function onToolbar(e) {
@@ -146,7 +161,7 @@
     if (!$("#cal-corpo")) return;
     $("#cal-titulo").textContent = titulo();
     $$(".cal-vistas .tab").forEach((t) => { const on = t.dataset.vista === cal.vista; t.classList.toggle("active", on); t.setAttribute("aria-selected", on); });
-    $$("[data-cal=anterior],[data-cal=proximo]").forEach((b) => { b.hidden = cal.vista === "lista"; });
+    $$("[data-cal=anterior],[data-cal=proximo]").forEach((b) => { b.hidden = cal.vista === "lista" && cal.status === "atrasada"; });
     $("#cal-corpo").innerHTML = cal.vista === "mes" ? htmlMes() : cal.vista === "dia" ? htmlDia() : htmlLista();
   }
 
@@ -158,8 +173,18 @@
 
   function chip(v) {
     const cls = v.atrasada ? "atrasada" : v.status;
-    return `<button type="button" class="cal-chip st-${cls}" data-visita="${v.id}" title="${esc(`${v.cliente_nome} · ${v.atrasada ? "Atrasada" : v.status_rotulo}${v.vendedor ? ` · ${v.vendedor}` : ""}`)}">
-      ${v.hora ? `<b>${esc(v.hora)}</b> ` : ""}${esc(v.cliente_nome)}${v.origem === "automatica" ? ` <span class="auto" title="Agendada automaticamente pela curva">auto</span>` : ""}</button>`;
+    return `<button type="button" class="cal-chip st-${cls}" data-visita="${v.id}" title="${esc(`${v.tipo_rotulo} · ${v.cliente_nome} · ${v.atrasada ? "Atrasada" : v.status_rotulo}${v.vendedor ? ` · ${v.vendedor}` : ""}`)}">
+      ${tipoTag(v)} ${v.hora ? `<b>${esc(v.hora)}</b> ` : ""}${esc(v.cliente_nome)}</button>`;
+  }
+
+  function resumoDia(itens, s) {
+    // dia com muitas tarefas: total por tipo (clique abre o dia com a lista completa)
+    const cont = {};
+    for (const v of itens) cont[v.tipo] = (cont[v.tipo] || 0) + 1;
+    const atras = itens.filter((v) => v.atrasada).length;
+    return `<button type="button" class="cal-resumo" data-ver-dia="${s}" title="Ver as ${itens.length} tarefas do dia">
+      ${Object.keys(TIPOS).filter((t) => cont[t]).map((t) => `<span class="tp-${t}">${TIPOS[t].simbolo} ${cont[t]}</span>`).join("")}
+      ${atras ? `<span class="cal-resumo-atras">${atras} atrasada(s)</span>` : ""}</button>`;
   }
 
   function htmlMes() {
@@ -174,40 +199,42 @@
       const s = iso(d);
       const itens = mapa[s] || [];
       const fora = d.getMonth() !== mes;
-      cells += `<div class="cal-dia${fora ? " fora" : ""}${s === cal.hoje ? " hoje" : ""}${itens.length ? " tem" : ""}" data-dia="${s}" role="gridcell" tabindex="0" aria-label="${esc(diaLongo(s))}: ${itens.length} visita(s)">
+      cells += `<div class="cal-dia${fora ? " fora" : ""}${s === cal.hoje ? " hoje" : ""}${itens.length ? " tem" : ""}" data-dia="${s}" role="gridcell" tabindex="0" aria-label="${esc(diaLongo(s))}: ${itens.length} tarefa(s)">
         <div class="cal-dia-top"><span class="num">${d.getDate()}</span>
-          <button type="button" class="cal-add" data-add="${s}" aria-label="Adicionar visita em ${esc(dataBR(s))}" title="Adicionar visita">+</button></div>
-        ${itens.slice(0, 3).map(chip).join("")}
-        ${itens.length > 3 ? `<button type="button" class="link cal-mais" data-ver-dia="${s}">+${itens.length - 3} visita(s)</button>` : ""}
+          <button type="button" class="cal-add" data-add="${s}" aria-label="Adicionar tarefa em ${esc(dataBR(s))}" title="Adicionar tarefa">+</button></div>
+        ${itens.length > 3 ? resumoDia(itens, s) : itens.map(chip).join("")}
       </div>`;
     }
     return `<div class="cal-grade" role="grid">${DIAS.map((d) => `<div class="cal-semana" role="columnheader">${d}</div>`).join("")}${cells}</div>
-      <p class="help cal-legenda"><span class="cal-chip st-agendada">Agendada</span> <span class="cal-chip st-atrasada">Atrasada</span>
+      <p class="help cal-legenda">${Object.keys(TIPOS).map((t) => `<span class="vis-tipo tp-${t}">${TIPOS[t].simbolo}</span> ${esc(rotuloTipo(t))}`).join(" · ")}<br>
+        <span class="cal-chip st-agendada">Agendada</span> <span class="cal-chip st-atrasada">Atrasada</span>
         <span class="cal-chip st-realizada">Realizada</span> <span class="cal-chip st-cancelada">Cancelada</span>
-        <span class="cal-chip st-nao_realizada">Não realizada</span> · Clique no dia para ver e adicionar visitas.</p>`;
+        <span class="cal-chip st-nao_realizada">Não realizada</span> · Clique no dia para ver e adicionar tarefas.</p>`;
   }
 
   function linhaVisita(v, comData) {
     return `<tr data-visita="${v.id}" class="clicavel">
       ${comData ? `<td>${esc(dataBR(v.data))}</td>` : ""}<td>${esc(v.hora || "—")}</td>
-      <td><b>${esc(v.cliente_nome)}</b><div class="muted">${esc(v.codigo)}</div></td>
+      <td>${tipoTag(v)} ${esc(v.tipo_rotulo || rotuloTipo(v.tipo))}</td>
+      <td><b>${esc(v.cliente_nome)}</b><div class="muted">${esc(v.codigo)}${v.regiao1 ? ` · ${esc(v.regiao1)}` : ""}</div></td>
       <td>${curvaBadge(v.curva_atual)}</td><td>${esc(v.vendedor || "—")}</td><td>${statusPill(v)}
-        ${v.origem === "automatica" ? `<div class="muted">automática</div>` : ""}</td>
+        ${v.origem === "automatica" ? `<div class="muted">automática${v.ajustada ? " (ajustada)" : ""}</div>` : ""}</td>
       <td class="obs">${esc(v.observacoes || "")}</td></tr>`;
   }
 
-  const cabec = (comData) => `<thead><tr>${comData ? "<th>Data</th>" : ""}<th>Hora</th><th>Cliente</th><th>Curva</th><th>Vendedor</th><th>Status</th><th>Observações</th></tr></thead>`;
+  const cabec = (comData) => `<thead><tr>${comData ? "<th>Data</th>" : ""}<th>Hora</th><th>Tipo</th><th>Cliente</th><th>Curva</th><th>Vendedor</th><th>Status</th><th>Observações</th></tr></thead>`;
 
   function htmlDia() {
     const itens = cal.visitas.filter((v) => v.data === cal.dia);
-    return `<div class="cal-dia-acoes"><button type="button" class="btn btn-primary btn-sm" data-add="${cal.dia}">Adicionar visita neste dia</button></div>
+    return `<div class="cal-dia-acoes"><button type="button" class="btn btn-primary btn-sm" data-add="${cal.dia}">Adicionar tarefa neste dia</button>
+        <span class="muted">${itens.length} tarefa(s)</span></div>
       ${itens.length ? `<div class="preview-table"><table class="cal-tabela">${cabec(false)}<tbody>${itens.map((v) => linhaVisita(v, false)).join("")}</tbody></table></div>`
-        : `<p class="muted cal-vazio">Nenhuma visita neste dia.</p>`}`;
+        : `<p class="muted cal-vazio">Nenhuma tarefa neste dia.</p>`}`;
   }
 
   function htmlLista() {
-    if (!cal.lista.length) return `<p class="muted cal-vazio">Nenhuma visita nesta lista.</p>`;
-    return `<div class="preview-table"><table class="cal-tabela">${cabec(true)}<tbody>${cal.lista.map((v) => linhaVisita(v, true)).join("")}</tbody></table></div>`;
+    if (!cal.lista.length) return `<p class="muted cal-vazio">Nenhuma tarefa nesta lista.</p>`;
+    return `<p class="muted">${cal.lista.length} tarefa(s)</p><div class="preview-table"><table class="cal-tabela">${cabec(true)}<tbody>${cal.lista.map((v) => linhaVisita(v, true)).join("")}</tbody></table></div>`;
   }
 
   function onCorpo(e) {
@@ -229,11 +256,11 @@
       <b>${n.toLocaleString("pt-BR")}</b><span>${rotulo}</span><small>${ajuda}</small></button>`;
     const semCfg = a.meses_sem_visita ? `sem visita há mais de ${a.meses_sem_visita} mês(es)` : "configure em Configurações";
     box.innerHTML = `<div class="cal-alertas-grade">
-      ${card("proximas", a.proximas.length, "Visitas próximas", "info", `nos próximos ${a.dias_proximas} dia(s)`)}
-      ${card("atrasadas", a.atrasadas.length, "Visitas atrasadas", a.atrasadas.length ? "alerta" : "", "agendadas com data passada")}
+      ${card("proximas", a.total_proximas, "Tarefas próximas", "info", `nos próximos ${a.dias_proximas} dia(s)`)}
+      ${card("atrasadas", a.total_atrasadas, "Tarefas atrasadas", a.total_atrasadas ? "alerta" : "", "agendadas com data passada")}
       ${card("sem_visita", a.sem_visita.length, "Clientes sem visita há muito tempo", a.sem_visita.length ? "aviso" : "", semCfg)}
       ${card("fora_intervalo", a.total_fora_intervalo, "A+ e A fora do intervalo", a.total_fora_intervalo ? "alerta" : "",
-        a.intervalos_configurados ? "pela curva e pela última visita realizada" : "configure a frequência de A+ e A")}
+        a.regras_configuradas ? "visita presencial prevista e não realizada" : "configure as regras em Configurações")}
     </div>${cal.alertaAberto ? htmlAlerta(cal.alertaAberto) : ""}`;
   }
 
@@ -241,14 +268,16 @@
     const a = cal.alertas;
     if (chave === "proximas" || chave === "atrasadas") {
       const itens = a[chave];
-      return `<div class="card cal-alerta-lista">${itens.length ? `<div class="preview-table"><table class="cal-tabela">${cabec(true)}<tbody>${itens.map((v) => linhaVisita(v, true)).join("")}</tbody></table></div>`
+      const total = chave === "proximas" ? a.total_proximas : a.total_atrasadas;
+      return `<div class="card cal-alerta-lista">${itens.length ? `<div class="preview-table"><table class="cal-tabela">${cabec(true)}<tbody>${itens.map((v) => linhaVisita(v, true)).join("")}</tbody></table></div>
+        ${total > itens.length ? `<p class="help">Exibindo ${itens.length} de ${total}. Use a lista de tarefas com filtros para ver todas.</p>` : ""}`
         : `<p class="muted cal-vazio">Nada a mostrar.</p>`}</div>`;
     }
     const itens = chave === "sem_visita" ? a.sem_visita : a.fora_intervalo;
-    return `<div class="card cal-alerta-lista">${itens.length ? `<div class="preview-table"><table class="cal-tabela"><thead><tr><th>Cliente</th><th>Curva</th><th>Vendedor</th><th>Última visita realizada</th>${chave === "fora_intervalo" ? "<th>Prevista</th>" : ""}<th></th></tr></thead><tbody>
-      ${itens.map((c) => `<tr><td><b>${esc(c.nome)}</b><div class="muted">${esc(c.codigo)}</div></td><td>${curvaBadge(c.curva_atual)}</td><td>${esc(c.vendedor || "—")}</td>
+    return `<div class="card cal-alerta-lista">${itens.length ? `<div class="preview-table"><table class="cal-tabela"><thead><tr><th>Cliente</th><th>Curva</th><th>Região</th><th>Vendedor</th><th>Última visita realizada</th>${chave === "fora_intervalo" ? "<th>Visita prevista em</th>" : ""}<th></th></tr></thead><tbody>
+      ${itens.map((c) => `<tr><td><b>${esc(c.nome)}</b><div class="muted">${esc(c.codigo)}</div></td><td>${curvaBadge(c.curva_atual)}</td><td>${esc(c.regiao1 || "—")}</td><td>${esc(c.vendedor || "—")}</td>
         <td>${c.ultima_visita_realizada ? esc(dataBR(c.ultima_visita_realizada)) : `<span class="muted">nunca visitado</span>`}</td>
-        ${chave === "fora_intervalo" ? `<td>${c.prevista ? esc(dataBR(c.prevista)) : "—"}<div class="muted">a cada ${c.intervalo_meses} mês(es)</div></td>` : ""}
+        ${chave === "fora_intervalo" ? `<td>${esc(mesBR(c.mes_esperado))}</td>` : ""}
         <td><button type="button" class="btn btn-sm" data-agendar-cliente="${c.cliente_id}" data-nome="${esc(c.nome)}" data-vendedor="${esc(c.vendedor || "")}">Agendar</button></td></tr>`).join("")}
       </tbody></table></div>${chave === "fora_intervalo" && a.total_fora_intervalo > itens.length ? `<p class="help">Exibindo ${itens.length} de ${a.total_fora_intervalo}.</p>` : ""}`
       : `<p class="muted cal-vazio">Nada a mostrar.</p>`}</div>`;
@@ -267,24 +296,24 @@
     if (b) { cal.alertaAberto = cal.alertaAberto === b.dataset.alerta ? null : b.dataset.alerta; renderAlertas(); }
   }
 
-  /* --------------------------------------------------------------- cadastro/edição de visita */
-  const form = { id: null, cliente: null, visita: null, aoSalvar: null };
+  /* --------------------------------------------------------------- cadastro/edição de tarefa */
+  const form = { id: null, cliente: null, visita: null, aoSalvar: null, extras: [] };
 
   function erroCampo(nome, msg) {
     const el = $(`#vis-err-${nome}`);
     if (el) el.textContent = msg || "";
   }
 
-  function abrirVisita({ cliente = null, data = null, aoSalvar = null } = {}) {
+  function abrirVisita({ cliente = null, data = null, aoSalvar = null, tipo = "presencial" } = {}) {
     form.id = null; form.cliente = cliente; form.visita = null; form.aoSalvar = aoSalvar;
     preencherForm({ data: data || cal.hoje || iso(new Date()), hora: "", vendedor: cliente ? cliente.vendedor || "" : "",
-      observacoes: "", status: "agendada" });
+      observacoes: "", status: "agendada", tipo });
   }
 
   async function editarVisita(id, aoSalvar = null) {
     const v = cal.visitas.concat(cal.lista, (cal.alertas && cal.alertas.proximas) || [], (cal.alertas && cal.alertas.atrasadas) || [],
       form.extras || []).find((x) => x.id === id);
-    if (!v) { toast("Visita não encontrada. Atualize a tela.", "error"); return; }
+    if (!v) { toast("Tarefa não encontrada. Atualize a tela.", "error"); return; }
     form.id = id; form.visita = v; form.aoSalvar = aoSalvar;
     form.cliente = { id: v.cliente_id, nome: v.cliente_nome, codigo: v.codigo };
     preencherForm(v);
@@ -293,12 +322,14 @@
   function preencherForm(v) {
     const dlg = $("#dlg-visita");
     const realizada = form.visita && form.visita.status === "realizada";
-    $("#vis-titulo").textContent = form.id ? (realizada ? "Visita realizada" : "Editar visita") : "Nova visita";
-    ["cliente_id", "data", "hora", "vendedor", "status", "observacoes", "realizada_em"].forEach((k) => erroCampo(k, ""));
+    $("#vis-titulo").textContent = form.id ? (realizada ? "Tarefa realizada" : "Editar tarefa") : "Nova tarefa";
+    ["cliente_id", "tipo", "data", "hora", "vendedor", "status", "observacoes", "realizada_em"].forEach((k) => erroCampo(k, ""));
     $("#vis-busca").value = "";
     $("#vis-resultados").innerHTML = "";
     renderClienteEscolhido();
     $("#vis-busca-box").hidden = !!form.id || !!form.cliente;
+    $$("#vis-tipo option").forEach((o) => { o.textContent = `${TIPOS[o.value].simbolo} ${rotuloTipo(o.value)}`; });
+    $("#vis-tipo").value = v.tipo || "presencial";
     $("#vis-data").value = v.data || "";
     $("#vis-hora").value = v.hora || "";
     $("#vis-vendedor").value = v.vendedor || "";
@@ -306,11 +337,14 @@
     $("#vis-obs").value = v.observacoes || "";
     $("#vis-realizada-em").value = "";
     $("#vis-vendedores").innerHTML = vendedores().map((x) => `<option value="${esc(x)}">`).join("");
-    for (const id of ["vis-data", "vis-hora", "vis-vendedor", "vis-status"]) $(`#${id}`).disabled = realizada;
+    for (const id of ["vis-tipo", "vis-data", "vis-hora", "vis-vendedor", "vis-status"]) $(`#${id}`).disabled = realizada;
+    const desc = cal.tipos[v.tipo || "presencial"] && cal.tipos[v.tipo || "presencial"].descricao;
     $("#vis-aviso").innerHTML = realizada
-      ? `<div class="notice info">Visita realizada em <b>${esc(dataBR(form.visita.realizada_em))}</b>. O histórico é preservado: só as observações podem ser completadas.</div>`
-      : form.visita && form.visita.origem === "automatica"
-        ? `<div class="notice info">Agendada automaticamente pela curva ${esc(form.visita.curva || "")}. Se você alterar data, horário ou vendedor, ela passa a ser manual e o sistema não a altera mais.</div>` : "";
+      ? `<div class="notice info">Realizada em <b>${esc(dataBR(form.visita.realizada_em))}</b>. O histórico é preservado: só as observações podem ser completadas.</div>`
+      : form.visita && form.visita.origem === "automatica" && !form.visita.ajustada
+        ? `<div class="notice info">Gerada automaticamente pela regra de ${esc(mesBR(form.visita.competencia))} (curva ${esc(form.visita.curva || "")}${form.visita.regiao1 ? `, ${esc(form.visita.regiao1)}` : ""}). Se você alterar tipo, data, horário ou vendedor, o sistema não a altera mais.</div>`
+        : "";
+    if (desc && !realizada) $("#vis-aviso").insertAdjacentHTML("beforeend", `<p class="help">${esc(desc)}</p>`);
     syncRealizada();
     dlg.showModal();
     (form.cliente ? $("#vis-data") : $("#vis-busca")).focus();
@@ -337,15 +371,15 @@
       const d = await api(`/api/clientes?${new URLSearchParams({ q: texto, por_pagina: 10, ordem: "nome" })}`);
       $("#vis-resultados").innerHTML = d.clientes.length ? d.clientes.map((c) =>
         `<button type="button" class="vis-res" data-id="${c.id}" data-nome="${esc(c.nome)}" data-codigo="${esc(c.codigo)}" data-vendedor="${esc(c.vendedor || "")}">
-          <b>${esc(c.nome)}</b> <span class="muted">${esc(c.codigo)}${c.cidade ? ` · ${esc(c.cidade)}` : ""}</span> ${c.classificacao ? badge(c.classificacao) : ""}</button>`).join("")
+          <b>${esc(c.nome)}</b> <span class="muted">${esc(c.codigo)}${c.cidade ? ` · ${esc(c.cidade)}` : ""}${c.regiao1 ? ` · ${esc(c.regiao1)}` : ""}</span> ${c.classificacao ? badge(c.classificacao) : ""}</button>`).join("")
         : `<p class="muted">Nenhum cliente encontrado.</p>`;
     } catch (err) { toast(err.message, "error"); }
   }, 250);
 
   async function salvarVisita(e) {
     e.preventDefault();
-    const corpo = { data: $("#vis-data").value, hora: $("#vis-hora").value, vendedor: $("#vis-vendedor").value,
-      status: $("#vis-status").value, observacoes: $("#vis-obs").value };
+    const corpo = { tipo: $("#vis-tipo").value, data: $("#vis-data").value, hora: $("#vis-hora").value,
+      vendedor: $("#vis-vendedor").value, status: $("#vis-status").value, observacoes: $("#vis-obs").value };
     if ($("#vis-realizada-em").value && !$("#vis-realizada-box").hidden) corpo.realizada_em = $("#vis-realizada-em").value;
     if (!form.id) {
       if (!form.cliente) { erroCampo("cliente_id", "Selecione um cliente cadastrado."); $("#vis-busca").focus(); return; }
@@ -357,10 +391,8 @@
       const d = await api(form.id ? `/api/visitas/${form.id}` : "/api/visitas", { method: form.id ? "PUT" : "POST", json: corpo });
       $("#dlg-visita").close();
       const concluiu = corpo.status === "realizada" && !(form.visita && form.visita.status === "realizada");
-      let msg = form.id ? "Visita atualizada." : "Visita agendada.";
-      if (concluiu) msg = d.cliente.proxima_visita && d.cliente.proxima_visita.origem === "automatica"
-        ? `Visita realizada. Próxima visita agendada automaticamente para ${dataBR(d.cliente.proxima_visita.data)}.`
-        : "Visita realizada. Última visita do cliente atualizada.";
+      let msg = form.id ? "Tarefa atualizada." : "Tarefa agendada.";
+      if (concluiu) msg = corpo.tipo === "presencial" ? "Visita realizada. Última visita do cliente atualizada." : "Tarefa realizada (registrada no histórico).";
       toast(msg);
       if (form.aoSalvar) form.aoSalvar(d);
       if (!$("#view-calendar").hidden) recarregar();
@@ -389,6 +421,7 @@
       $("#vis-data").focus();
     });
     dlg.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => dlg.close()));
+    api("/api/configuracoes/visitas").then((c) => { cal.tipos = c.tipos || {}; }).catch(() => {});
   }
 
   /* --------------------------------------------------------------- ficha do cliente */
@@ -400,34 +433,36 @@
     form.extras = r.historico;
     box.hidden = false;
     const prox = r.proxima_visita;
-    const freq = r.frequencia_meses ? `a cada ${r.frequencia_meses} mês(es)` : r.curva_atual ? "não configurada para esta curva" : "sem curva";
-    const auto = r.automatico_ativo ? "ativo" : r.frequencia_meses == null || r.visitas_iniciais_manuais == null ? "desativado (configure em Configurações)"
-      : `após ${r.visitas_iniciais_manuais} visita(s) realizada(s) (${r.visitas_realizadas} até agora)`;
-    box.innerHTML = `<h3>Visitas</h3>
+    const outra = r.proxima_tarefa && (!prox || r.proxima_tarefa.id !== prox.id) ? r.proxima_tarefa : null;
+    const freq = r.regras.length ? r.regras.map((g) => `${g.simbolo} ${esc(g.rotulo)}: ${esc(g.meses_rotulo)}`).join("<br>")
+      : !r.curva_atual ? "sem curva no mês de referência" : !r.regiao1 ? "cliente sem região" : `nenhuma regra para ${esc(r.regiao1)} / ${esc(r.curva_atual)}`;
+    box.innerHTML = `<h3>Visitas e tarefas</h3>
       <div class="vis-resumo">
-        <div><span>Última visita realizada</span><b>${esc(dataBR(r.ultima_visita_realizada))}</b></div>
-        <div><span>Próxima visita agendada</span><b>${prox ? `${esc(dataBR(prox.data))}${prox.hora ? ` ${esc(prox.hora)}` : ""}${prox.origem === "automatica" ? ` <small class="muted">(automática)</small>` : ""}` : "—"}</b></div>
-        <div><span>Curva atual</span><b>${curvaBadge(r.curva_atual)}</b></div>
-        <div><span>Frequência configurada</span><b>${esc(freq)}</b>${r.fora_do_intervalo ? `<small class="vis-fora">fora do intervalo (prevista ${esc(dataBR(r.proxima_prevista))})</small>` : ""}</div>
-        <div><span>Agendamento automático</span><b>${esc(auto)}</b></div>
-        <div class="vis-resumo-acao"><button type="button" class="btn btn-sm btn-primary" id="vis-agendar-ficha">Agendar visita</button></div>
+        <div><span>Última visita realizada</span><b>${esc(dataBR(r.ultima_visita_realizada))}</b>${r.fora_do_intervalo ? `<small class="vis-fora">fora do intervalo (visita prevista em ${esc(mesBR(r.mes_esperado))})</small>` : ""}</div>
+        <div><span>Próxima visita agendada</span><b>${prox ? `${esc(dataBR(prox.data))}${prox.hora ? ` ${esc(prox.hora)}` : ""}${prox.origem === "automatica" ? ` <small class="muted">(automática)</small>` : ""}` : "—"}</b>
+          ${outra ? `<small class="muted">próxima tarefa: ${tipoTag(outra)} ${esc(dataBR(outra.data))}</small>` : ""}</div>
+        <div><span>Curva atual · Região</span><b>${curvaBadge(r.curva_atual)} ${esc(r.regiao1 || "sem região")}</b></div>
+        <div class="vis-freq"><span>Frequência configurada</span><b>${freq}</b></div>
+        <div class="vis-resumo-acao"><button type="button" class="btn btn-sm btn-primary" id="vis-agendar-ficha">Agendar tarefa</button></div>
       </div>
-      ${r.historico.length ? `<table><thead><tr><th>Data</th><th>Vendedor</th><th>Status</th><th>Observações</th><th></th></tr></thead><tbody>
+      ${r.historico.length ? `<table><thead><tr><th>Data</th><th>Tipo</th><th>Vendedor</th><th>Status</th><th>Observações</th><th></th></tr></thead><tbody>
         ${r.historico.map((v) => `<tr><td>${esc(dataBR(v.data))}${v.hora ? ` <span class="muted">${esc(v.hora)}</span>` : ""}
           ${v.realizada_em && v.realizada_em !== v.data ? `<div class="muted">realizada em ${esc(dataBR(v.realizada_em))}</div>` : ""}</td>
+          <td>${tipoTag(v)} ${esc(v.tipo_rotulo)}</td>
           <td>${esc(v.vendedor || "—")}</td><td>${statusPill(v)}${v.origem === "automatica" ? `<div class="muted">automática</div>` : ""}</td>
           <td class="obs">${esc(v.observacoes || "")}</td>
           <td><button type="button" class="link" data-vis-ficha="${v.id}">${v.status === "realizada" ? "Ver" : "Editar"}</button></td></tr>`).join("")}
-      </tbody></table>` : `<p class="muted vis-sem">Nenhuma visita registrada.</p>`}`;
-    const atualizar = (d) => renderVisitasFicha({ visitas: d.cliente });
+      </tbody></table>` : `<p class="muted vis-sem">Nenhuma tarefa registrada.</p>`}`;
+    const atualizar = (d) => renderVisitasFicha({ ...cliente, visitas: d.cliente });
     $("#vis-agendar-ficha").addEventListener("click", () => abrirVisita({
       cliente: { id: cliente.id || clientForm.id, nome: cliente.nome || $("#client-title").textContent, codigo: cliente.codigo, vendedor: cliente.vendedor },
       aoSalvar: atualizar }));
     box.querySelectorAll("[data-vis-ficha]").forEach((b) => b.addEventListener("click", () => editarVisita(+b.dataset.visFicha, atualizar)));
-    if (cliente.id) { form.fichaCliente = cliente; }
   }
 
-  /* --------------------------------------------------------------- configuração (frequência) */
+  /* --------------------------------------------------------------- configuração (regras por meses) */
+  let cfgAtual = null;
+
   async function loadAgendaConfig() {
     const box = $("#agenda-body");
     if (!box) return;
@@ -435,41 +470,87 @@
     catch (err) { box.innerHTML = `<div class="notice">${esc(err.message)}</div>`; }
   }
 
+  function regioes() {
+    return (state.meta && state.meta.perfil && state.meta.perfil.regioes1_cep) || [];
+  }
+
+  function linhaRegra(r, i, erro) {
+    const sel = (opts, val, cls, rot) => `<select class="${cls}" aria-label="${rot}">${opts.map(([v, t]) => `<option value="${esc(v)}"${v === val ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
+    return `<tr data-regra="${i}">
+      <td><input class="rg-regiao" list="ag-regioes" value="${esc(r.regiao1 || "")}" maxlength="100" aria-label="Região"></td>
+      <td>${sel(CURVAS.map((c) => [c, c]), r.curva, "rg-curva", "Curva")}</td>
+      <td>${sel(Object.keys(TIPOS).map((t) => [t, `${TIPOS[t].simbolo} ${rotuloTipo(t)}`]), r.tipo, "rg-tipo", "Tipo de tarefa")}</td>
+      ${MESES_ABREV.map((m, k) => `<td class="rg-mes"><input type="checkbox" class="rg-m" value="${k + 1}" aria-label="${m}"${(r.meses || []).includes(k + 1) ? " checked" : ""}></td>`).join("")}
+      <td><button type="button" class="link danger" data-rg-remover="${i}" aria-label="Remover regra">Remover</button></td>
+    </tr>${erro ? `<tr class="rg-erro"><td colspan="16"><small class="err">${esc(erro)}</small></td></tr>` : ""}`;
+  }
+
   function renderAgendaConfig(c, erros = {}) {
+    cfgAtual = c;
+    cal.tipos = c.tipos || cal.tipos;
     const campo = (id, rotulo, valor, ajuda, err) => `<div class="field"><label for="${id}">${rotulo}</label>
       <input id="${id}" inputmode="numeric" value="${valor ?? ""}" placeholder="não definido" maxlength="3">
       ${ajuda ? `<small class="help">${ajuda}</small>` : ""}<small class="err">${esc(err || "")}</small></div>`;
     $("#agenda-body").innerHTML = `<form id="agenda-form" novalidate>
-      <p class="muted">${c.automatico_ativo ? "Agendamento automático <b>ativo</b> para as curvas com intervalo definido."
-        : "Agendamento automático <b>desativado</b>: defina o intervalo de pelo menos uma curva e as visitas iniciais manuais. Nenhum intervalo é presumido pelo sistema."}</p>
+      <p class="muted">${c.regras_oficiais ? "Usando a <b>tabela oficial da Zona Leste</b>. As demais regiões não têm regra até você incluir." : `${c.regras.length} regra(s) configurada(s).`}
+        Só os meses marcados recebem tarefa; meses sem marcação ficam vazios.</p>
+      <datalist id="ag-regioes">${regioes().map((r) => `<option value="${esc(r)}">`).join("")}</datalist>
+      <div class="preview-table"><table class="agenda-regras"><thead><tr><th>Região</th><th>Curva</th><th>Tipo</th>
+        ${MESES_ABREV.map((m) => `<th class="rg-mes">${m}</th>`).join("")}<th></th></tr></thead>
+        <tbody>${c.regras.map((r, i) => linhaRegra(r, i, erros[`regra.${i}`])).join("")}</tbody></table></div>
+      ${erros.regras ? `<small class="err">${esc(erros.regras)}</small>` : ""}
+      <button type="button" class="btn btn-sm" id="ag-nova-regra">Adicionar regra</button>
+      <h3 class="agenda-sub">Tipos de tarefa</h3>
+      <p class="help">O sistema não presume o que é cada ação: ajuste o nome e descreva, se quiser.</p>
       <div class="agenda-grade">
-        ${["A+", "A", "B", "C"].map((k) => campo(`ag-int-${k.replace("+", "p")}`, `Curva ${k}: meses entre visitas`, c.intervalo_meses[k], "", erros[`intervalo.${k}`])).join("")}
-        ${campo("ag-iniciais", "Visitas iniciais manuais", c.visitas_iniciais_manuais, "Visitas realizadas antes de o sistema agendar sozinho (0 = desde a primeira).", erros.visitas_iniciais_manuais)}
-        ${campo("ag-dias", "Visitas próximas (dias)", c.dias_proximas, "Destaque para as agendadas nos próximos dias.", erros.dias_proximas)}
-        ${campo("ag-meses-sem", "Sem visita há (meses)", c.meses_sem_visita, "Alerta de cliente sem visita realizada há mais tempo (vazio = desligado).", erros.meses_sem_visita)}
+        ${Object.keys(TIPOS).map((t) => `<div class="field"><label for="ag-tp-${t}">${TIPOS[t].simbolo} Nome</label>
+          <input id="ag-tp-${t}" value="${esc(c.tipos[t].rotulo)}" maxlength="60"><small class="err">${esc(erros[`tipo.${t}.rotulo`] || "")}</small>
+          <textarea id="ag-tpd-${t}" rows="2" maxlength="500" placeholder="Descrição (opcional)" aria-label="Descrição de ${esc(c.tipos[t].rotulo)}">${esc(c.tipos[t].descricao || "")}</textarea>
+          <small class="err">${esc(erros[`tipo.${t}.descricao`] || "")}</small></div>`).join("")}
       </div>
-      <div class="curva-foot"><span class="muted">Ao salvar, as visitas automáticas pendentes são recalculadas. O histórico não muda.</span>
-        <button type="submit" class="btn btn-primary" id="agenda-salvar">Salvar frequência</button></div></form>`;
+      <h3 class="agenda-sub">Geração e alertas</h3>
+      <div class="agenda-grade">
+        ${campo("ag-dia-util", "Dia útil do mês da tarefa", c.dia_util, "1 = primeiro dia útil (seg–sex). Cada tarefa pode ser remarcada no calendário.", erros.dia_util)}
+        ${campo("ag-horizonte", "Gerar com antecedência (meses)", c.horizonte_meses, "Meses à frente, a partir do mês atual.", erros.horizonte_meses)}
+        ${campo("ag-dias", "Tarefas próximas (dias)", c.dias_proximas, "Destaque para as agendadas nos próximos dias.", erros.dias_proximas)}
+        ${campo("ag-meses-sem", "Sem visita há (meses)", c.meses_sem_visita, "Alerta de cliente sem visita presencial há mais tempo (vazio = desligado).", erros.meses_sem_visita)}
+      </div>
+      <div class="curva-foot"><span class="muted">Ao salvar, as tarefas automáticas futuras ainda não tocadas seguem as regras novas. Realizadas, canceladas e ajustadas não mudam.</span>
+        <button type="submit" class="btn btn-primary" id="agenda-salvar">Salvar regras</button></div></form>`;
     $("#agenda-form").addEventListener("submit", salvarAgendaConfig);
+    $("#ag-nova-regra").addEventListener("click", () => {
+      const atual = lerConfig();
+      atual.regras.push({ regiao1: "", curva: "A+", tipo: "presencial", meses: [] });
+      renderAgendaConfig({ ...cfgAtual, ...atual, regras_oficiais: false });
+    });
+    $("#agenda-body").querySelectorAll("[data-rg-remover]").forEach((b) => b.addEventListener("click", () => {
+      const atual = lerConfig();
+      atual.regras.splice(+b.dataset.rgRemover, 1);
+      renderAgendaConfig({ ...cfgAtual, ...atual, regras_oficiais: false });
+    }));
+  }
+
+  function lerConfig() {
+    const v = (id) => $(`#${id}`).value.trim();
+    const tipos = {};
+    for (const t of Object.keys(TIPOS)) tipos[t] = { rotulo: v(`ag-tp-${t}`), descricao: v(`ag-tpd-${t}`) };
+    const regras = $$("#agenda-body tr[data-regra]").map((tr) => ({
+      regiao1: tr.querySelector(".rg-regiao").value.trim(), curva: tr.querySelector(".rg-curva").value,
+      tipo: tr.querySelector(".rg-tipo").value, meses: [...tr.querySelectorAll(".rg-m:checked")].map((c) => +c.value) }));
+    return { tipos: { ...cfgAtual.tipos, ...Object.fromEntries(Object.entries(tipos).map(([k, t]) => [k, { ...cfgAtual.tipos[k], ...t }])) },
+      regras, dia_util: v("ag-dia-util"), horizonte_meses: v("ag-horizonte"), dias_proximas: v("ag-dias"), meses_sem_visita: v("ag-meses-sem") };
   }
 
   async function salvarAgendaConfig(e) {
     e.preventDefault();
-    const v = (id) => $(`#${id}`).value.trim();
-    const corpo = { intervalo_meses: { "A+": v("ag-int-Ap"), A: v("ag-int-A"), B: v("ag-int-B"), C: v("ag-int-C") },
-      visitas_iniciais_manuais: v("ag-iniciais"), dias_proximas: v("ag-dias"), meses_sem_visita: v("ag-meses-sem") };
+    const corpo = lerConfig();
     $("#agenda-salvar").disabled = true;
     try {
       const d = await api("/api/configuracoes/visitas", { method: "PUT", json: corpo });
       renderAgendaConfig(d);
-      const s = d.sincronizacao || {};
-      toast(`${d.mensagem}${s.criadas || s.recalculadas ? ` ${s.criadas} visita(s) criada(s), ${s.recalculadas} recalculada(s).` : ""}`);
+      toast(d.mensagem);
     } catch (err) {
-      const c = await api("/api/configuracoes/visitas").catch(() => null);
-      if (c) {
-        renderAgendaConfig({ ...c, intervalo_meses: corpo.intervalo_meses, visitas_iniciais_manuais: corpo.visitas_iniciais_manuais,
-          dias_proximas: corpo.dias_proximas, meses_sem_visita: corpo.meses_sem_visita }, err.fields || {});
-      }
+      renderAgendaConfig({ ...cfgAtual, ...corpo, regras_oficiais: false }, err.fields || {});
       toast(err.message, "error");
     }
   }
