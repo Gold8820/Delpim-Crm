@@ -24,8 +24,11 @@
   const rotuloTipo = (t) => (cal.tipos[t] && cal.tipos[t].rotulo) || (TIPOS[t] && TIPOS[t].rotulo) || t;
   const tipoTag = (v) => `<span class="vis-tipo tp-${esc(v.tipo)}" title="${esc(v.tipo_rotulo || rotuloTipo(v.tipo))}">${TIPOS[v.tipo] ? TIPOS[v.tipo].simbolo : ""}</span>`;
 
-  const cal = { vista: "mes", ref: null, dia: null, hoje: null, visitas: [], lista: [], alertas: null, tipos: {},
-    vendedor: "", status: "", tipo: "", alertaAberto: null };
+  const cal = { vista: "mes", ref: null, dia: null, hoje: null, visitas: [], lista: [], total: 0, alertas: null, tipos: {},
+    vendedor: "", status: "", tipo: "", alertaAberto: null, urlAtual: "",
+    tf: { situacao: "pendentes", periodo: "mes", de: "", ate: "", pagina: 1 } };   // filtros da tela de tarefas
+  const POR_PAGINA = 30;
+  const ICO = {"cal": "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M16 2v4M8 2v4M3 10h18\"/></svg>", "user": "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M4 21v-1a6 6 0 0112 0v1\"/></svg>", "check": "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 6L9 17l-5-5\"/></svg>"};
 
   /* --------------------------------------------------------------- carregamento */
   async function abrirCalendario() {
@@ -34,47 +37,72 @@
       cal.ref = new Date(h.getFullYear(), h.getMonth(), 1);
       cal.dia = iso(h);
     }
-    renderEsqueleto();
-    await Promise.all([carregarVisitas(), carregarAlertas()]);
+    if (!$("#cal-corpo")) renderEsqueleto();     // voltar à aba não reconstrói a tela: só confere se os dados mudaram
+    await carregarVisitas();
   }
 
   function intervaloVisivel() {
     if (cal.vista === "dia") return [cal.dia, cal.dia];
     const ini = new Date(cal.ref.getFullYear(), cal.ref.getMonth(), 1);
     const fim = new Date(cal.ref.getFullYear(), cal.ref.getMonth() + 1, 0);
-    if (cal.vista === "lista") return [iso(ini), iso(fim)];
+    if (cal.vista === "tarefas") return [iso(ini), iso(fim)];
     ini.setDate(ini.getDate() - ini.getDay());            // começa no domingo
     fim.setDate(fim.getDate() + (6 - fim.getDay()));       // termina no sábado
     return [iso(ini), iso(fim)];
   }
 
-  async function carregarVisitas() {
+  function periodoTarefas() {
+    const h = cal.hoje ? deIso(cal.hoje) : new Date();
+    const mais = (n) => { const d = new Date(h); d.setDate(d.getDate() + n); return iso(d); };
+    if (cal.tf.periodo === "7") return [iso(h), mais(7)];
+    if (cal.tf.periodo === "30") return [iso(h), mais(30)];
+    if (cal.tf.periodo === "personalizado") return [cal.tf.de, cal.tf.ate];
+    return intervaloVisivel();
+  }
+
+  function urlTela() {
     const qs = new URLSearchParams();
     if (cal.vendedor) qs.set("vendedor", cal.vendedor);
     if (cal.tipo) qs.set("tipo", cal.tipo);
-    try {
-      if (cal.vista === "lista") {
-        qs.set("status", cal.status || "agendada");
-        if (cal.status !== "atrasada") { const [de, ate] = intervaloVisivel(); qs.set("de", de); qs.set("ate", ate); }
-        const d = await api(`/api/visitas?${qs}`);
-        cal.hoje = d.hoje; cal.lista = d.visitas;
-      } else {
-        const [de, ate] = intervaloVisivel();
-        qs.set("de", de); qs.set("ate", ate);
-        if (cal.status) qs.set("status", cal.status);
-        const d = await api(`/api/visitas?${qs}`);
-        cal.hoje = d.hoje; cal.visitas = d.visitas;
+    if (cal.vista === "tarefas") {
+      if (cal.tf.periodo === "atrasadas") qs.set("status", "atrasada");
+      else {
+        const [de, ate] = periodoTarefas();
+        if (de) qs.set("de", de);
+        if (ate) qs.set("ate", ate);
+        if (cal.tf.situacao === "pendentes") qs.set("status", "agendada");
+        else if (cal.tf.situacao === "finalizadas") qs.set("status", "realizada");
       }
-    } catch (err) { toast(err.message, "error"); }
+      qs.set("pagina", cal.tf.pagina); qs.set("por_pagina", POR_PAGINA);
+    } else {
+      const [de, ate] = intervaloVisivel();
+      qs.set("de", de); qs.set("ate", ate);
+      if (cal.status) qs.set("status", cal.status);
+    }
+    return `/api/visitas/tela?${qs}`;
+  }
+
+  /* Tarefas do período + alertas + tipos numa requisição só. Tela já vista aparece na hora (cache de 15 s, apagado
+     em qualquer gravação) e é conferida em seguida; o carregamento aparece só na área da agenda. */
+  async function carregarVisitas() {
+    const url = urlTela();
+    cal.urlAtual = url;
     renderCorpo();
+    try {
+      await carregarSecao(url, (d) => {
+        if (cal.urlAtual !== url) return;            // o usuário já trocou de mês/filtro: resposta antiga não vale
+        cal.hoje = d.hoje; cal.tipos = d.tipos || cal.tipos; cal.alertas = d.alertas;
+        if (cal.vista === "tarefas") { cal.lista = d.visitas; cal.total = d.total || 0; } else cal.visitas = d.visitas;
+        renderCorpo(); renderAlertas();
+      }, { fresco: 15000, box: $("#cal-corpo") });
+    } catch (err) {
+      if (cal.urlAtual !== url || !$("#cal-corpo")) return;
+      $("#cal-corpo").innerHTML = `<div class="notice erro">Não foi possível carregar a agenda: ${esc(err.message)}
+        <button type="button" class="btn btn-sm" data-cal-tentar>Tentar de novo</button></div>`;
+    }
   }
 
-  async function carregarAlertas() {
-    try { cal.alertas = await api("/api/visitas/alertas"); } catch (err) { cal.alertas = null; }
-    renderAlertas();
-  }
-
-  const recarregar = () => Promise.all([carregarVisitas(), carregarAlertas()]);
+  const recarregar = () => carregarVisitas();
 
   /* --------------------------------------------------------------- estrutura */
   function vendedores() {
@@ -96,25 +124,26 @@
           <div class="tabs cal-vistas" role="tablist">
             <button type="button" class="tab" data-vista="mes" role="tab">Mês</button>
             <button type="button" class="tab" data-vista="dia" role="tab">Dia</button>
-            <button type="button" class="tab" data-vista="lista" role="tab">Lista de tarefas</button>
+            <button type="button" class="tab" data-vista="tarefas" role="tab">Tarefas</button>
           </div>
           <div class="cal-filtros">
             <select id="cal-tipo" aria-label="Filtrar por tipo de tarefa"><option value="">Todos os tipos</option>
               ${Object.entries(TIPOS).map(([k, t]) => `<option value="${k}"${k === cal.tipo ? " selected" : ""}>${t.simbolo} ${esc(rotuloTipo(k))}</option>`).join("")}</select>
-            <select id="cal-vendedor" aria-label="Filtrar por vendedor"><option value="">Todos os vendedores</option>
+            <select id="cal-vendedor" aria-label="Filtrar por responsável"><option value="">Todos os responsáveis</option>
               ${vendedores().map((v) => `<option${v === cal.vendedor ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>
             <select id="cal-status" aria-label="Filtrar por status"><option value="">Todos os status</option>
               ${Object.entries(STATUS).map(([k, r]) => `<option value="${k}"${k === cal.status ? " selected" : ""}>${r}</option>`).join("")}
               <option value="atrasada"${cal.status === "atrasada" ? " selected" : ""}>Atrasadas</option></select>
             <button type="button" class="btn btn-sm" data-cal="sincronizar" title="Gera as tarefas automáticas pelos meses de cada região e curva (nunca duplica)">Gerar tarefas automáticas</button>
-            <button type="button" class="btn btn-sm btn-primary" data-cal="nova">Nova tarefa</button>
+            <button type="button" class="btn btn-sm btn-primary" data-cal="nova">+ Adicionar tarefa</button>
           </div>
         </div>
         <div id="cal-corpo"></div>
       </section>`;
-    $("#cal-tipo").addEventListener("change", (e) => { cal.tipo = e.target.value; carregarVisitas(); });
-    $("#cal-vendedor").addEventListener("change", (e) => { cal.vendedor = e.target.value; recarregar(); });
+    $("#cal-tipo").addEventListener("change", (e) => { cal.tipo = e.target.value; cal.tf.pagina = 1; carregarVisitas(); });
+    $("#cal-vendedor").addEventListener("change", (e) => { cal.vendedor = e.target.value; cal.tf.pagina = 1; carregarVisitas(); });
     $("#cal-status").addEventListener("change", (e) => { cal.status = e.target.value; carregarVisitas(); });
+    $("#cal-corpo").addEventListener("change", onFiltroTarefas);
     box.querySelector(".cal-toolbar").addEventListener("click", onToolbar);
     $("#cal-corpo").addEventListener("click", onCorpo);
     $("#cal-alertas").addEventListener("click", onAlertas);
@@ -124,14 +153,17 @@
 
   function titulo() {
     if (cal.vista === "dia") return diaLongo(cal.dia);
-    if (cal.vista === "lista") return cal.status === "atrasada" ? "Tarefas atrasadas"
-      : `${cal.status && cal.status !== "agendada" ? `Tarefas: ${STATUS[cal.status]}` : "Tarefas agendadas"} · ${nomeMes()}`;
+    if (cal.vista === "tarefas") {
+      const p = cal.tf.periodo;
+      return p === "atrasadas" ? "Tarefas atrasadas" : p === "7" ? "Tarefas dos próximos 7 dias"
+        : p === "30" ? "Tarefas dos próximos 30 dias" : p === "personalizado" ? "Tarefas do período" : `Tarefas · ${nomeMes()}`;
+    }
     return nomeMes();
   }
 
   async function onToolbar(e) {
     const vista = e.target.closest("[data-vista]");
-    if (vista) { cal.vista = vista.dataset.vista; carregarVisitas(); return; }
+    if (vista) { cal.vista = vista.dataset.vista; cal.tf.pagina = 1; carregarVisitas(); return; }
     const b = e.target.closest("[data-cal]");
     if (!b) return;
     const acao = b.dataset.cal;
@@ -153,6 +185,7 @@
     } else {
       cal.ref = new Date(cal.ref.getFullYear(), cal.ref.getMonth() + passo, 1);
     }
+    cal.tf.pagina = 1;
     carregarVisitas();
   }
 
@@ -161,7 +194,8 @@
     if (!$("#cal-corpo")) return;
     $("#cal-titulo").textContent = titulo();
     $$(".cal-vistas .tab").forEach((t) => { const on = t.dataset.vista === cal.vista; t.classList.toggle("active", on); t.setAttribute("aria-selected", on); });
-    $$("[data-cal=anterior],[data-cal=proximo]").forEach((b) => { b.hidden = cal.vista === "lista" && cal.status === "atrasada"; });
+    $$("[data-cal=anterior],[data-cal=proximo]").forEach((b) => { b.hidden = cal.vista === "tarefas" && cal.tf.periodo !== "mes"; });
+    $("#cal-status").hidden = cal.vista === "tarefas";      // na tela de tarefas a situação fica nos botões
     $("#cal-corpo").innerHTML = cal.vista === "mes" ? htmlMes() : cal.vista === "dia" ? htmlDia() : htmlLista();
   }
 
@@ -232,12 +266,78 @@
         : `<p class="muted cal-vazio">Nenhuma tarefa neste dia.</p>`}`;
   }
 
+  function cartao(v) {
+    const pend = v.status === "agendada";
+    return `<article class="tarefa${v.atrasada ? " atrasada" : ""}${v.status !== "agendada" ? " fechada" : ""}">
+      <div class="tarefa-ico tp-${esc(v.tipo)}" aria-hidden="true">${TIPOS[v.tipo] ? TIPOS[v.tipo].simbolo : ""}</div>
+      <div class="tarefa-info">
+        <div class="tarefa-linha1"><b>${esc(v.tipo_rotulo || rotuloTipo(v.tipo))}</b> ${statusPill(v)}${v.origem === "automatica" ? ` <span class="muted tarefa-auto">automática${v.ajustada ? " · ajustada" : ""}</span>` : ""}</div>
+        <div class="tarefa-cliente">${esc(v.cliente_nome)} <span class="muted">${esc(v.codigo)}${v.regiao1 ? ` · ${esc(v.regiao1)}` : ""}</span> ${v.curva_atual ? badge(v.curva_atual) : ""}</div>
+        <div class="tarefa-meta"><span title="Prazo">${ICO.cal} ${esc(dataBR(v.data))}${v.hora ? ` ${esc(v.hora)}` : ""}</span>
+          <span title="Responsável">${ICO.user} ${esc(v.vendedor || "sem responsável")}</span>
+          ${v.realizada_em ? `<span>${ICO.check} realizada em ${esc(dataBR(v.realizada_em))}</span>` : ""}</div>
+        ${v.observacoes ? `<p class="tarefa-obs">${esc(v.observacoes)}</p>` : ""}
+      </div>
+      <div class="tarefa-acoes">
+        ${pend ? `<button type="button" class="btn btn-sm btn-primary" data-finalizar="${v.id}">${ICO.check} Finalizar</button>` : ""}
+        <button type="button" class="btn btn-sm" data-visita="${v.id}">${v.status === "realizada" ? "Ver" : "Editar"}</button>
+      </div></article>`;
+  }
+
   function htmlLista() {
-    if (!cal.lista.length) return `<p class="muted cal-vazio">Nenhuma tarefa nesta lista.</p>`;
-    return `<p class="muted">${cal.lista.length} tarefa(s)</p><div class="preview-table"><table class="cal-tabela">${cabec(true)}<tbody>${cal.lista.map((v) => linhaVisita(v, true)).join("")}</tbody></table></div>`;
+    const f = cal.tf;
+    const chip = (k, r) => `<button type="button" class="chip${f.situacao === k ? " ativo" : ""}" data-situacao="${k}"${f.periodo === "atrasadas" ? " disabled" : ""}>${r}</button>`;
+    const filtros = `<div class="tarefas-filtros">
+      <div class="chips" role="group" aria-label="Situação">${chip("todas", "Todas")}${chip("pendentes", "Pendentes")}${chip("finalizadas", "Finalizadas")}</div>
+      <label class="filter filter-inline"><span>Período</span><select id="tf-periodo">
+        ${[["mes", "Mês exibido"], ["7", "Próximos 7 dias"], ["30", "Próximos 30 dias"], ["atrasadas", "Atrasadas"], ["personalizado", "Personalizado"]]
+          .map(([k, r]) => `<option value="${k}"${f.periodo === k ? " selected" : ""}>${r}</option>`).join("")}</select></label>
+      ${f.periodo === "personalizado" ? `<label class="filter filter-inline"><span>De</span><input type="date" id="tf-de" value="${esc(f.de)}"></label>
+        <label class="filter filter-inline"><span>Até</span><input type="date" id="tf-ate" value="${esc(f.ate)}"></label>` : ""}
+    </div>`;
+    if (!cal.lista.length) return `${filtros}<p class="muted cal-vazio">Nenhuma tarefa com estes filtros.</p>`;
+    const ini = (f.pagina - 1) * POR_PAGINA + 1;
+    const fim = Math.min(cal.total, ini + cal.lista.length - 1);
+    const paginas = Math.max(1, Math.ceil(cal.total / POR_PAGINA));
+    return `${filtros}<div class="tarefas">${cal.lista.map(cartao).join("")}</div>
+      <div class="tarefas-pag"><span class="muted">Mostrando ${ini}–${fim} de ${cal.total.toLocaleString("pt-BR")}</span>
+        <button type="button" class="btn btn-sm" data-tf-pag="-1"${f.pagina <= 1 ? " disabled" : ""}>Anterior</button>
+        <span class="muted">Página ${f.pagina} de ${paginas}</span>
+        <button type="button" class="btn btn-sm" data-tf-pag="1"${f.pagina >= paginas ? " disabled" : ""}>Próxima</button></div>`;
+  }
+
+  function onFiltroTarefas(e) {
+    const f = cal.tf;
+    if (e.target.id === "tf-periodo") {
+      f.periodo = e.target.value;
+      if (f.periodo === "personalizado" && !f.de) { [f.de, f.ate] = intervaloVisivel(); }
+    } else if (e.target.id === "tf-de") f.de = e.target.value;
+    else if (e.target.id === "tf-ate") f.ate = e.target.value;
+    else return;
+    f.pagina = 1;
+    carregarVisitas();
+  }
+
+  async function finalizar(btn) {
+    const v = cal.lista.find((x) => x.id === +btn.dataset.finalizar);
+    btn.disabled = true;
+    try {
+      const d = await api(`/api/visitas/${btn.dataset.finalizar}`, { method: "PUT", json: { status: "realizada" } });
+      toast(v && v.tipo === "presencial"
+        ? `Visita finalizada em ${dataBR(d.visita.realizada_em)}. Última visita do cliente atualizada.`
+        : `Tarefa finalizada em ${dataBR(d.visita.realizada_em)}.`);
+      await carregarVisitas();
+    } catch (err) { toast(err.message, "error"); btn.disabled = false; }
   }
 
   function onCorpo(e) {
+    if (e.target.closest("[data-cal-tentar]")) { carregarVisitas(); return; }
+    const fin = e.target.closest("[data-finalizar]");
+    if (fin) { finalizar(fin); return; }
+    const sit = e.target.closest("[data-situacao]");
+    if (sit) { cal.tf.situacao = sit.dataset.situacao; cal.tf.pagina = 1; carregarVisitas(); return; }
+    const pag = e.target.closest("[data-tf-pag]");
+    if (pag) { cal.tf.pagina += +pag.dataset.tfPag; carregarVisitas(); $("#cal-corpo").scrollIntoView({ block: "nearest" }); return; }
     const add = e.target.closest("[data-add]");
     if (add) { e.stopPropagation(); abrirVisita({ data: add.dataset.add }); return; }
     const vis = e.target.closest("[data-visita]");
@@ -322,6 +422,12 @@
   function preencherForm(v) {
     const dlg = $("#dlg-visita");
     const realizada = form.visita && form.visita.status === "realizada";
+    if (!Object.keys(cal.tipos).length) {      // nomes dos tipos personalizados: só quando o diálogo é usado
+      api("/api/configuracoes/visitas", { cache: 60000 }).then((c) => {
+        cal.tipos = c.tipos || {};
+        $$("#vis-tipo option").forEach((o) => { o.textContent = `${TIPOS[o.value].simbolo} ${rotuloTipo(o.value)}`; });
+      }).catch(() => {});
+    }
     $("#vis-titulo").textContent = form.id ? (realizada ? "Tarefa realizada" : "Editar tarefa") : "Nova tarefa";
     ["cliente_id", "tipo", "data", "hora", "vendedor", "status", "observacoes", "realizada_em"].forEach((k) => erroCampo(k, ""));
     $("#vis-busca").value = "";
@@ -421,7 +527,6 @@
       $("#vis-data").focus();
     });
     dlg.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => dlg.close()));
-    api("/api/configuracoes/visitas").then((c) => { cal.tipos = c.tipos || {}; }).catch(() => {});
   }
 
   /* --------------------------------------------------------------- ficha do cliente */
@@ -466,7 +571,7 @@
   async function loadAgendaConfig() {
     const box = $("#agenda-body");
     if (!box) return;
-    try { renderAgendaConfig(await api("/api/configuracoes/visitas")); }
+    try { renderAgendaConfig(await api("/api/configuracoes/visitas", { cache: 30000 })); }
     catch (err) { box.innerHTML = `<div class="notice">${esc(err.message)}</div>`; }
   }
 

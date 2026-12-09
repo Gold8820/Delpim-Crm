@@ -219,8 +219,8 @@
     const box = $("#regioes-body");
     if (!box) return;
     try {
-      const r = await api("/api/configuracoes/regioes");
-      const diag = await api("/api/perfil/diagnostico");
+      const [r, diag] = await Promise.all([api("/api/configuracoes/regioes", { cache: 30000 }),
+        api("/api/perfil/diagnostico", { cache: 30000 })]);
       const n = (v) => (v || 0).toLocaleString("pt-BR");
       const ver = (campo, valor, q) => q ? `<button type="button" class="link" data-ver-regiao="${esc(valor)}" data-ver-campo="${campo}">${n(q)}</button>` : "0";
       const linhas = r.regioes.map((g, i) => `<tr><td>${i && r.regioes[i - 1].regiao1 === g.regiao1 ? "" : `${esc(g.regiao1)} <span class="muted">(${ver("regiao1", g.regiao1, g.clientes_regiao1)})</span>`}</td>

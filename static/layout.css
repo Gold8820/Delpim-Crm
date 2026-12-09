@@ -403,3 +403,85 @@ dialog.modal { border-radius: 12px; max-height: calc(100vh - 32px); width: calc(
 .vis-freq b { font-weight: 500; font-size: 13px; line-height: 1.5; }
 @media (max-width: 640px) { .cal-resumo { font-size: 0; padding: 0; height: 6px; background: #93c5fd; } }
 .agenda-regras .rg-m { width: 16px; height: 16px; min-height: 0; padding: 0; margin: 0; accent-color: var(--primary, #2563eb); }
+
+/* =====================================================================================================
+   Rodada 22 — navegação superior e padrão visual mais simples (menos cartões, bordas e sombras)
+   ===================================================================================================== */
+:root { --shadow: none; --shadow-md: 0 6px 20px rgba(15, 24, 48, .10); --appbar-h: 56px; }
+.layout.layout-top { display: block; min-height: 100vh; }
+.appbar { position: sticky; top: 0; z-index: 40; height: var(--appbar-h); display: flex; align-items: center; gap: 20px;
+  padding: 0 var(--gutter); background: var(--surface); border-bottom: 1px solid var(--border); }
+.appbar .brand { display: flex; align-items: center; gap: 9px; padding: 0; flex: none; color: var(--text); }
+.appbar .brand-mark { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: #fff;
+  font-size: 12.5px; font-weight: 700; }
+.appbar .brand-text { font-weight: 650; font-size: 14.5px; white-space: nowrap; }
+.topnav { display: flex; align-items: stretch; gap: 2px; height: 100%; min-width: 0; }
+.topnav .nav-item { display: flex; align-items: center; gap: 7px; margin: 0; padding: 0 12px; border-radius: 0; color: var(--muted);
+  font-size: 14px; font-weight: 550; text-decoration: none; border-bottom: 2px solid transparent; white-space: nowrap; background: none; }
+.topnav .nav-item::before { display: none; }
+.topnav .nav-item:hover { color: var(--text); background: var(--surface-2); }
+.topnav .nav-item.active { color: var(--primary); border-bottom-color: var(--primary); background: none; }
+.topnav .nav-item svg { flex: none; }
+.appbar .topbar-user { margin-left: auto; }
+.layout-top .main { display: block; }
+.layout-top .content { margin: 0 auto; padding: 20px var(--gutter) 32px; }
+
+/* superfícies mais leves */
+.card, .table-card, .cal-card, .curva-card { box-shadow: none; border: 1px solid var(--border); border-radius: 10px; }
+.kpis { gap: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.kpis .kpi { box-shadow: none; border: 0; border-right: 1px solid var(--border); border-radius: 0; background: none; }
+.kpis .kpi:last-child { border-right: 0; }
+.kpis .kpi:hover { background: var(--surface-2); }
+.cal-alerta { box-shadow: none; }
+.page-header h1 { font-size: 21px; }
+.list-toolbar { gap: 10px; }
+.ordem-sel select { min-width: 150px; }
+
+/* carregamento discreto, só na área que está buscando dados */
+.carregando { position: relative; }
+.carregando::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; z-index: 5;
+  background: linear-gradient(90deg, transparent, var(--primary), transparent); background-size: 40% 100%;
+  background-repeat: no-repeat; animation: barra-carregando 1s linear infinite; }
+@keyframes barra-carregando { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+@media (prefers-reduced-motion: reduce) { .carregando::after { animation: none; background: var(--primary); opacity: .4; } }
+.notice.erro { border-color: #f1b5b5; background: #fdf1f1; color: #8a1c1c; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+/* tela de tarefas em cartões */
+.tarefas-filtros { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 4px 0 12px; }
+.chips { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.chip { border: 0; background: var(--surface); padding: 6px 12px; font-size: 13px; cursor: pointer; color: var(--muted);
+  border-right: 1px solid var(--border); }
+.chip:last-child { border-right: 0; }
+.chip.ativo { background: var(--primary-soft); color: var(--primary-dark); font-weight: 600; }
+.chip:disabled { opacity: .5; cursor: default; }
+.tarefas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 10px; }
+.tarefa { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 4px 12px; padding: 12px 14px; border: 1px solid var(--border);
+  border-radius: 10px; background: var(--surface); }
+.tarefa.atrasada { border-left: 3px solid #d14343; }
+.tarefa.fechada { background: var(--surface-2); }
+.tarefa-ico { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; font-size: 16px; background: var(--surface-2); }
+.tarefa-info { min-width: 0; display: grid; gap: 4px; }
+.tarefa-linha1 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tarefa-auto { font-size: 12px; }
+.tarefa-cliente { font-weight: 600; overflow-wrap: anywhere; }
+.tarefa-cliente .muted { font-weight: 400; font-size: 12.5px; }
+.tarefa-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--muted); }
+.tarefa-meta span { display: inline-flex; align-items: center; gap: 4px; }
+.tarefa-obs { margin: 2px 0 0; font-size: 13px; color: var(--text); white-space: pre-line; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.tarefa-acoes { grid-column: 2; display: flex; gap: 8px; margin-top: 4px; }
+.tarefa-acoes .btn svg { margin-right: 2px; }
+.tarefas-pag { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 12px; }
+.tarefas-pag > .muted:first-child { margin-right: auto; }
+
+@media (max-width: 900px) {
+  .appbar { gap: 10px; }
+  .appbar .brand-text, .topbar-email { display: none; }
+}
+@media (max-width: 640px) {
+  :root { --gutter: 14px; }
+  .topnav .nav-item { padding: 0 10px; }
+  .topnav .nav-item span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .kpis { border: 0; background: none; gap: 8px; }
+  .kpis .kpi { border: 1px solid var(--border); border-radius: 8px; }
+}

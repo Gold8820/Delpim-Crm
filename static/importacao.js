@@ -257,7 +257,7 @@
     const box = $("#fonte-body");
     if (!box) return;
     try {
-      desenharFonte(await api("/api/configuracoes/fonte-valor"));
+      desenharFonte(await api("/api/configuracoes/fonte-valor", { cache: 30000 }));
     } catch (err) {
       box.innerHTML = `<div class="notice">${esc(err.message)}</div>`;
     }

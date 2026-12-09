@@ -20,8 +20,20 @@ function toast(message, type = "success") {
   setTimeout(() => box.remove(), type === "error" ? 7000 : 4500);
 }
 
+/* Cache de leituras (GET) em memória. Cada requisição ao Worker custa ~0,4 s, então telas já vistas não buscam
+   tudo de novo a cada troca de aba. Regras para não mostrar dado velho:
+   - qualquer gravação (POST/PUT/DELETE) bem-sucedida apaga o cache inteiro;
+   - leituras com `cache` só reaproveitam respostas mais novas que o prazo pedido (segundos, não minutos);
+   - nada vai para localStorage: o cache some ao recarregar a página. */
+const cacheApi = new Map();
+const cacheSet = (url, data) => cacheApi.set(url, { t: Date.now(), data });
+const cacheIdade = (url) => (cacheApi.has(url) ? Date.now() - cacheApi.get(url).t : Infinity);
+
 async function api(url, options = {}) {
+  const metodo = (options.method || "GET").toUpperCase();
+  if (metodo === "GET" && options.cache && cacheIdade(url) <= options.cache) return cacheApi.get(url).data;
   const init = { ...options };
+  delete init.cache;
   if (init.json !== undefined) {
     init.body = JSON.stringify(init.json);
     init.headers = { "Content-Type": "application/json", ...(init.headers || {}) };
@@ -42,7 +54,31 @@ async function api(url, options = {}) {
     const body = await res.json().catch(() => ({}));
     throw Object.assign(new Error(body.erro || "Ocorreu um erro inesperado."), { fields: body.campos || {}, status: res.status });
   }
-  return init.raw ? res : res.json();
+  if (metodo !== "GET" && metodo !== "HEAD") cacheApi.clear();   // dado mudou: nenhuma leitura antiga vale mais
+  if (init.raw) return res;
+  const data = await res.json();
+  if (metodo === "GET") cacheSet(url, data);
+  return data;
+}
+
+/* Mostra na hora o que já foi carregado (se houver) e, se tiver mais de `fresco` ms, busca de novo e redesenha só
+   quando a resposta mudou. O carregamento aparece só na área (`box`), sem travar a tela. */
+async function carregarSecao(url, desenhar, { fresco = 15000, box = null } = {}) {
+  const antes = cacheApi.get(url);
+  if (antes) desenhar(antes.data, true);
+  if (antes && Date.now() - antes.t < fresco) return antes.data;
+  if (box) box.classList.add("carregando");
+  try {
+    const d = await api(url);
+    if (!antes || JSON.stringify(antes.data) !== JSON.stringify(d)) desenhar(d, false);
+    return d;
+  } catch (err) {
+    if (!antes) throw err;
+    toast(err.message, "error");     // mantém o que já estava na tela, mas avisa que não atualizou
+    return antes.data;
+  } finally {
+    if (box) box.classList.remove("carregando");
+  }
 }
 
 function debounce(fn, ms) {
@@ -92,7 +128,11 @@ const badge = (cls) => (cls ? `<span class="badge cls-${esc(cls)}">${esc(cls)}</
 const state = { q: "", cls: "", seg: "", mes: "", sort: "codigo", dir: "asc", page: 1, perPage: 25, meta: null, total: 0 };
 
 async function loadMeta() {
-  state.meta = await api("/api/meta");
+  aplicarMeta(await api("/api/meta"));
+}
+
+function aplicarMeta(meta) {
+  state.meta = meta;
   const { meses, segmentos, faixas } = state.meta;
 
   const monthSel = $("#f-month");
@@ -121,17 +161,18 @@ async function loadMeta() {
     return `${brl(f.min_centavos)} a ${brl(f.max_centavos)}`;
   };
   if (window.perfilMeta) window.perfilMeta();
-  if (window.carregarKpis) window.carregarKpis();
   $("#legend").innerHTML = faixas.map((f) => `<span><i class="dot cls-${esc(f.classificacao)}"></i><b>${esc(f.classificacao)}</b> ${esc(range(f))}</span>`).join("");
 }
+
+const paramsLista = () => new URLSearchParams({
+  q: state.q, classificacao: state.cls, segmento: state.seg, mes: state.mes,
+  ordem: state.sort, direcao: state.dir, pagina: state.page, por_pagina: state.perPage, ...(state.pf || {}),
+});
 
 async function loadClients() {
   const table = $("#table");
   table.classList.add("loading");
-  const params = new URLSearchParams({
-    q: state.q, classificacao: state.cls, segmento: state.seg, mes: state.mes,
-    ordem: state.sort, direcao: state.dir, pagina: state.page, por_pagina: state.perPage, ...(state.pf || {}),
-  });
+  const params = paramsLista();
   const seq = (state.reqSeq = (state.reqSeq || 0) + 1);   // filtros trocados rápido: só a última resposta vale
   try {
     const data = await api(`/api/clientes?${params}`);
@@ -139,6 +180,7 @@ async function loadClients() {
     const lastPage = Math.max(1, Math.ceil(data.total / data.por_pagina));
     if (state.page > lastPage) { state.page = lastPage; return loadClients(); }
     state.total = data.total;
+    state.listaEm = Date.now();
     renderTable(data);
   } catch (err) {
     toast(err.message, "error");
@@ -196,6 +238,8 @@ function renderTable(data) {
   $("#prev").disabled = data.pagina <= 1;
   $("#next").disabled = data.pagina >= pages;
 
+  const ordem = $("#f-ordem");
+  if (ordem) ordem.value = [...ordem.options].some((o) => o.value === `${state.sort}:${state.dir}`) ? `${state.sort}:${state.dir}` : "";
   $$("#table thead th[data-sort]").forEach((th) => {
     const active = th.dataset.sort === state.sort;
     th.querySelector(".arrow")?.remove();
@@ -205,9 +249,28 @@ function renderTable(data) {
   if (window.aposTabela) window.aposTabela();   // ajuste das colunas à largura da tela (layout.js)
 }
 
+/* Metadados + indicadores + lista em UMA requisição (antes: /api/meta e, depois dela, /api/clientes e
+   /api/perfil/diagnostico). Usada na abertura e depois de gravações que mudam a lista. */
+let inicioPronto = null;
 async function refreshAll() {
-  await loadMeta();
-  await loadClients();
+  const table = $("#table");
+  table.classList.add("loading");
+  const seq = (state.reqSeq = (state.reqSeq || 0) + 1);
+  try {
+    const d = await api(`/api/inicio?${paramsLista()}`);
+    aplicarMeta(d.meta);
+    cacheSet("/api/perfil/diagnostico", d.diagnostico);
+    if (window.carregarKpis) window.carregarKpis();
+    if (seq === state.reqSeq) {
+      state.total = d.clientes.total;
+      state.listaEm = Date.now();
+      if (state.mes !== d.clientes.mes && d.meta.meses.includes(d.clientes.mes)) { state.mes = d.clientes.mes; $("#f-month").value = state.mes; }
+      renderTable(d.clientes);
+    }
+    return d;
+  } finally {
+    table.classList.remove("loading");
+  }
 }
 
 function wireMain() {
@@ -216,6 +279,12 @@ function wireMain() {
   $("#f-segment").addEventListener("change", (e) => { state.seg = e.target.value; state.page = 1; loadClients(); });
   $("#f-month").addEventListener("change", (e) => { state.mes = e.target.value; state.page = 1; loadClients(); });
   $("#per-page").addEventListener("change", (e) => { state.perPage = +e.target.value; state.page = 1; loadClients(); });
+  $("#f-ordem").addEventListener("change", (e) => {
+    if (!e.target.value) return;
+    [state.sort, state.dir] = e.target.value.split(":");
+    state.page = 1;
+    loadClients();
+  });
   $("#prev").addEventListener("click", () => { state.page--; loadClients(); });
   $("#next").addEventListener("click", () => { state.page++; loadClients(); });
 
@@ -560,7 +629,7 @@ const VIEWS = { clientes: ["#view-clients", "Clientes"], calendario: ["#view-cal
   importacao: ["#view-import", "Importação"],
   configuracoes: ["#view-config", "Configurações"] };
 
-function showView(name) {
+async function showView(name) {
   if (!VIEWS[name]) name = "clientes";
   const settings = name === "configuracoes";
   for (const [k, [sel]] of Object.entries(VIEWS)) $(sel).hidden = k !== name;
@@ -571,9 +640,21 @@ function showView(name) {
   });
   document.title = VIEWS[name][1];
   if ($("#topbar-page")) $("#topbar-page").textContent = VIEWS[name][1];
+  // a tela troca na hora; os dados da abertura (metadados) só são esperados por quem precisa deles
+  if (!state.meta && inicioPronto) { try { await inicioPronto; } catch { /* erro já mostrado */ } }
+  if (name === "clientes" && state.listaEm && Date.now() - state.listaEm > 60000) loadClients();   // lista antiga: atualiza
   if (name === "importacao" && window.abrirTelaImportacao) window.abrirTelaImportacao();
   if (name === "calendario" && window.abrirCalendario) window.abrirCalendario();
   if (settings) {
+    // uma requisição para a tela toda; cada seção depois lê do cache (válido por 30 s, apagado em qualquer gravação)
+    const URLS_CFG = ["/api/importacao/configuracoes", "/api/configuracoes/curva-abc", "/api/configuracoes/visitas",
+      "/api/configuracoes/fonte-valor", "/api/configuracoes/regioes", "/api/perfil/diagnostico"];
+    if (URLS_CFG.some((u) => cacheIdade(u) > 30000)) {
+      $("#view-config").classList.add("carregando");
+      try { for (const [u, d] of Object.entries(await api("/api/configuracoes/tela"))) cacheSet(u, d); }
+      catch (err) { toast(err.message, "error"); }
+      finally { $("#view-config").classList.remove("carregando"); }
+    }
     loadConfigs(); loadCurva();
     if (window.loadAgendaConfig) window.loadAgendaConfig();
     if (window.loadFonteValor) window.loadFonteValor();
@@ -1167,7 +1248,7 @@ const fmtDateTime = (iso) => (iso ? new Date(iso).toLocaleString("pt-BR", { date
 
 async function loadConfigs() {
   try {
-    Object.assign(cfgState, await api("/api/importacao/configuracoes"));
+    Object.assign(cfgState, await api("/api/importacao/configuracoes", { cache: 30000 }));
     renderConfigs();
   } catch (err) { toast(err.message, "error"); }
 }
@@ -1265,7 +1346,7 @@ const curvaState = { faixas: [], rascunho: null };
 
 async function loadCurva() {
   try {
-    const d = await api("/api/configuracoes/curva-abc");
+    const d = await api("/api/configuracoes/curva-abc", { cache: 30000 });
     curvaState.faixas = d.faixas;
     curvaState.rascunho = null;
     renderCurva();
@@ -1327,7 +1408,7 @@ async function salvarCurva() {
 /* Usuário logado (Supabase Auth) e botão Sair. Sem login configurado (uso local), a área fica oculta. */
 async function wireSession() {
   try {
-    const s = await api("/api/auth/sessao");
+    const s = (await inicioPronto).sessao;
     if (!s.login || !s.email) return;
     $("#usuario-email").textContent = s.email;
     $("#sidebar-user").hidden = false;
@@ -1340,16 +1421,13 @@ async function wireSession() {
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
-  wireSession();
   wireMain();
   wireClientForm();
   wireDelete();
   wireConfigs();
-  try {
-    await refreshAll();
-  } catch (err) {
-    toast(err.message, "error");
-  }
-  routeFromHash();
+  inicioPronto = refreshAll();
+  inicioPronto.catch((err) => toast(err.message, "error"));
+  wireSession();
+  routeFromHash();          // não espera a lista: Calendário/Configurações abrem em paralelo
   window.addEventListener("hashchange", routeFromHash);
 });

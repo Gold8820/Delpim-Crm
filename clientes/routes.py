@@ -61,6 +61,15 @@ def meta():
     })
 
 
+@bp.get("/api/inicio")
+def inicio():
+    """Abertura do sistema em UMA requisição (antes eram 4, duas delas em sequência): sessão, metadados, indicadores
+    e a primeira página da lista de clientes com os filtros recebidos (os mesmos de /api/clientes)."""
+    from .autenticacao import sessao
+    return jsonify({"sessao": sessao().get_json(), "meta": meta().get_json(),
+                    "diagnostico": perfil_diagnostico().get_json(), "clientes": list_clients().get_json()})
+
+
 # --------------------------------------------------------------------------- curva ABC
 
 def _money_input(cents: int | None) -> str:
@@ -753,6 +762,17 @@ def _config_call(fn, *args, **kwargs):
         return error(str(exc), exc.status)
 
 
+@bp.get("/api/configuracoes/tela")
+def configuracoes_tela():
+    """Tela de Configurações em UMA requisição (antes eram 6 em paralelo, cada uma pagando o custo do Worker)."""
+    return jsonify({"/api/importacao/configuracoes": configs_list().get_json(),
+                    "/api/configuracoes/curva-abc": curva_get().get_json(),
+                    "/api/configuracoes/visitas": visitas_config_get().get_json(),
+                    "/api/configuracoes/fonte-valor": fonte_valor_get().get_json(),
+                    "/api/configuracoes/regioes": regioes_get().get_json(),
+                    "/api/perfil/diagnostico": perfil_diagnostico().get_json()})
+
+
 @bp.get("/api/importacao/configuracoes")
 def configs_list():
     items = cfg.list_configs(get_db())
@@ -857,11 +877,31 @@ def _texto_sync(r: dict) -> str:
 
 @bp.get("/api/visitas")
 def visitas_list():
+    """Tarefas filtradas. Com `pagina`, devolve só aquela página (`por_pagina`, 10 a 200) e o total."""
     a = request.args
-    return jsonify({"visitas": visitas.listar(get_db(), de=a.get("de"), ate=a.get("ate"), status=a.get("status", ""),
-                                              vendedor=a.get("vendedor", ""), cliente_id=a.get("cliente_id", type=int),
-                                              tipo=a.get("tipo", "")),
-                    "hoje": visitas.hoje().isoformat(), "status": visitas.STATUS})
+    db = get_db()
+    filtros = {"de": a.get("de"), "ate": a.get("ate"), "status": a.get("status", ""), "vendedor": a.get("vendedor", ""),
+               "cliente_id": a.get("cliente_id", type=int), "tipo": a.get("tipo", "")}
+    corpo = {"hoje": visitas.hoje().isoformat(), "status": visitas.STATUS}
+    pagina = a.get("pagina", type=int)
+    if pagina:
+        por_pagina = max(10, min(a.get("por_pagina", 30, type=int), 200))
+        pagina = max(1, pagina)
+        corpo.update(visitas=visitas.listar(db, **filtros, limite=por_pagina, offset=(pagina - 1) * por_pagina),
+                     total=visitas.contar(db, **filtros), pagina=pagina, por_pagina=por_pagina)
+    else:
+        corpo["visitas"] = visitas.listar(db, **filtros)
+    return jsonify(corpo)
+
+
+@bp.get("/api/visitas/tela")
+def visitas_tela():
+    """Calendário em UMA requisição: tarefas do período, alertas e tipos (cada requisição ao Worker custa ~0,4 s)."""
+    corpo = visitas_list().get_json()
+    db = get_db()
+    corpo["alertas"] = visitas.alertas(db)
+    corpo["tipos"] = visitas.load_config(db)["tipos"]
+    return jsonify(corpo)
 
 
 @bp.get("/api/visitas/alertas")

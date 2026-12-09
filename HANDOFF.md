@@ -22,6 +22,25 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 
 ## 4. ESTADO ATUAL
 
+### Rodada 22 — Desempenho e padrão visual
+- **Causa da demora:** cada requisição ao Worker custa ~0,4 s fixos (medido: `/api/meta` sem login 0,21–0,93 s,
+  `/healthz` 0,42–0,55 s), e as telas faziam muitas requisições, algumas em sequência: abertura = 4 (sessão, meta,
+  e só depois clientes + diagnóstico); Configurações = 6 a cada visita; Calendário = 2 a cada visita e só depois de
+  esperar meta + clientes. As consultas em si são rápidas (40–80 ms localmente, ~40 ms disso é abrir a conexão).
+- **Rotas agregadas** (mesmo conteúdo das rotas individuais, testado em `tests/test_desempenho.py`):
+  `GET /api/inicio` (sessão + meta + diagnóstico + 1ª página de clientes), `GET /api/configuracoes/tela`
+  (as 6 seções), `GET /api/visitas/tela` (tarefas + alertas + tipos; com `pagina`/`por_pagina` devolve `total`).
+- **Cache de leitura no navegador** (`api(url, {cache: ms})` e `carregarSecao` em app.js): só em memória (nada em
+  localStorage), prazo curto (15–30 s) e apagado inteiro em qualquer POST/PUT/DELETE bem-sucedido. Telas já vistas
+  aparecem na hora e são conferidas em seguida; erro de atualização vira aviso (não esconde).
+- Abertura não espera a lista para mostrar Calendário/Configurações; voltar à aba Calendário não reconstrói a tela.
+- **Visual:** navegação superior (`.appbar/.topnav`, ícone + nome, aba ativa sublinhada; em celular só ícones),
+  menos sombras/bordas, indicadores numa faixa única, seletor "Ordenar" na lista de clientes, barra de carregamento
+  discreta só na área que carrega (`.carregando`), erro com "Tentar de novo" na agenda.
+- **Tarefas** (Calendário → aba "Tarefas"): cartões com tipo, cliente, prazo, responsável, observações; filtros
+  Todas/Pendentes/Finalizadas, responsável, tipo e período (mês exibido, 7/30 dias, atrasadas, personalizado);
+  botão **Finalizar** direto no cartão (mesma regra: só presencial atualiza a última visita); paginação de 30.
+
 ### Rodada 21 — Tabela oficial de frequência (Zona Leste) e tipos de tarefa
 - Substitui a regra da rodada 20 ("última visita + intervalo em meses" e "visitas iniciais manuais"), a pedido do
   usuário. Agora: regras região × curva × tipo × meses em `configuracoes_sistema.agenda_visitas.regras`; sem regras

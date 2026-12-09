@@ -9,37 +9,23 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='layout.css') }}?v={{ version }}">
 </head>
 <body>
-  <div class="layout">
-    <aside class="sidebar" id="sidebar" aria-label="Menu principal">
-      <div class="brand">
-        <span class="brand-mark">IC</span>
-        <span class="brand-text">Inteligência<br>Comercial</span>
-      </div>
-      <nav>
-        <span class="nav-section">Comercial</span>
-        <a class="nav-item active" href="#clientes" data-view="clientes"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg><span>Clientes</span></a>
-        <a class="nav-item" href="#calendario" data-view="calendario"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>Calendário</span></a>
-        <a class="nav-item" href="#importacao" data-view="importacao"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg><span>Importação</span></a>
-        <span class="nav-section">Administração</span>
-        <a class="nav-item" href="#configuracoes" data-view="configuracoes"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span>Configurações</span></a>
+  <div class="layout layout-top">
+    <header class="appbar">
+      <div class="brand"><span class="brand-mark">IC</span><span class="brand-text">Inteligência Comercial</span></div>
+      <nav class="topnav" aria-label="Menu principal">
+        <a class="nav-item active" href="#clientes" data-view="clientes"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg><span>Clientes</span></a>
+        <a class="nav-item" href="#calendario" data-view="calendario"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="17" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>Calendário</span></a>
+        <a class="nav-item" href="#importacao" data-view="importacao"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg><span>Importação</span></a>
+        <a class="nav-item" href="#configuracoes" data-view="configuracoes"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span>Configurações</span></a>
       </nav>
-      <p class="sidebar-foot">CRM e inteligência geográfica</p>
-    </aside>
-    <div class="sidebar-overlay" id="sidebar-overlay" hidden></div>
+      <div class="topbar-user" id="sidebar-user" hidden>
+        <span class="avatar" id="usuario-avatar" aria-hidden="true"></span>
+        <span class="topbar-email" id="usuario-email"></span>
+        <button class="btn btn-sm" id="btn-sair" type="button">Sair</button>
+      </div>
+    </header>
 
     <main class="main">
-      <header class="topbar">
-        <button type="button" class="icon-btn menu-toggle" id="menu-toggle" aria-label="Abrir menu" aria-controls="sidebar" aria-expanded="false">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
-        </button>
-        <nav class="crumbs" aria-label="Você está em"><span class="crumb-root">Inteligência Comercial</span><span class="crumb-sep" aria-hidden="true">/</span><b id="topbar-page">Clientes</b></nav>
-        <div class="topbar-user" id="sidebar-user" hidden>
-          <span class="avatar" id="usuario-avatar" aria-hidden="true"></span>
-          <span class="topbar-email" id="usuario-email"></span>
-          <button class="btn btn-sm" id="btn-sair" type="button">Sair</button>
-        </div>
-      </header>
-
       <div class="content">
       <div id="view-clients">
       <header class="page-header">
@@ -84,6 +70,19 @@
             </select>
           </label>
           <div class="toolbar-buttons">
+            <label class="filter filter-inline ordem-sel">
+              <span>Ordenar</span>
+              <select id="f-ordem" aria-label="Ordenar a lista">
+                <option value="codigo:asc">Código</option>
+                <option value="nome:asc">Nome (A–Z)</option>
+                <option value="nome:desc">Nome (Z–A)</option>
+                <option value="valor:desc">Maior valor no mês</option>
+                <option value="valor:asc">Menor valor no mês</option>
+                <option value="cidade:asc">Cidade</option>
+                <option value="vendedor:asc">Vendedor</option>
+                <option value="" hidden>Pela coluna escolhida</option>
+              </select>
+            </label>
             <button class="btn btn-sm" id="btn-filtros" type="button" aria-expanded="false" aria-controls="painel-filtros">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
               Filtros <span class="count" id="filtros-count" hidden></span>

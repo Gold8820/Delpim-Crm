@@ -280,7 +280,7 @@ def get(db, visita_id: int):
     return db.execute(_SELECT + "WHERE v.id = %s", (visita_id,)).fetchone()
 
 
-def listar(db, de=None, ate=None, status="", vendedor="", cliente_id=None, tipo="", limite=5000) -> list[dict]:
+def _filtro_lista(de=None, ate=None, status="", vendedor="", cliente_id=None, tipo="") -> tuple[str, list]:
     where, params = ["1=1"], []
     if _data(de):
         where.append("v.data >= %s"); params.append(de)
@@ -296,9 +296,20 @@ def listar(db, de=None, ate=None, status="", vendedor="", cliente_id=None, tipo=
         where.append("lower(coalesce(v.vendedor, '')) = lower(%s)"); params.append(str(vendedor)[:MAX_VENDEDOR])
     if cliente_id:
         where.append("v.cliente_id = %s"); params.append(int(cliente_id))
-    rows = db.execute(_SELECT + "WHERE " + " AND ".join(where)
-                      + " ORDER BY v.data, v.hora NULLS FIRST, v.id LIMIT %s", params + [limite]).fetchall()
+    return " AND ".join(where), params
+
+
+def listar(db, de=None, ate=None, status="", vendedor="", cliente_id=None, tipo="", limite=5000,
+           offset=0) -> list[dict]:
+    where, params = _filtro_lista(de, ate, status, vendedor, cliente_id, tipo)
+    rows = db.execute(_SELECT + "WHERE " + where + " ORDER BY v.data, v.hora NULLS FIRST, v.id LIMIT %s OFFSET %s",
+                      params + [limite, max(0, int(offset))]).fetchall()
     return _serializar(db, rows)
+
+
+def contar(db, de=None, ate=None, status="", vendedor="", cliente_id=None, tipo="") -> int:
+    where, params = _filtro_lista(de, ate, status, vendedor, cliente_id, tipo)
+    return db.execute("SELECT COUNT(*) FROM visitas v WHERE " + where, params).fetchone()[0]
 
 
 def _mes_esperado(regras: list[dict], ref: date) -> date | None:

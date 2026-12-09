@@ -116,7 +116,7 @@
     const box = $("#kpis");
     if (!box) return;
     let d;
-    try { d = await api("/api/perfil/diagnostico"); } catch { box.hidden = true; return; }
+    try { d = await api("/api/perfil/diagnostico", { cache: 30000 }); } catch { box.hidden = true; return; }
     const n = (v) => (v || 0).toLocaleString("pt-BR");
     const tipos = d.tipos || {};
     const kpi = (rotulo, valor, filtro, cls = "", dica = "") => `<button type="button" class="kpi ${cls}" data-kpi='${esc(JSON.stringify(filtro))}' title="${esc(dica || `Mostrar: ${rotulo}`)}">
@@ -132,6 +132,7 @@
 
   /* ------------------------------------------------------------ menu lateral (telas pequenas) */
   function alternarMenu(abrir) {
+    if (!$("#menu-toggle")) return;
     const aberto = abrir ?? !document.body.classList.contains("menu-aberto");
     document.body.classList.toggle("menu-aberto", aberto);
     $("#sidebar-overlay").hidden = !aberto;
@@ -144,9 +145,11 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
-    $("#menu-toggle").addEventListener("click", () => alternarMenu());
-    $("#sidebar-overlay").addEventListener("click", () => alternarMenu(false));
-    $$(".nav-item").forEach((a) => a.addEventListener("click", () => alternarMenu(false)));
+    if ($("#menu-toggle")) {          // menu lateral antigo (a navegação agora fica no topo)
+      $("#menu-toggle").addEventListener("click", () => alternarMenu());
+      $("#sidebar-overlay").addEventListener("click", () => alternarMenu(false));
+      $$(".nav-item").forEach((a) => a.addEventListener("click", () => alternarMenu(false)));
+    }
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
       alternarMenu(false);
