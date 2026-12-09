@@ -10,7 +10,7 @@ from pathlib import Path
 
 from flask import Blueprint, Response, current_app, jsonify, render_template, request
 
-from . import configs as cfg, db as dbmod, importer, perfil, repository as repo
+from . import configs as cfg, db as dbmod, importer, perfil, repository as repo, visitas
 from .classification import LABELS, describe_faixas, validate_faixas
 from .db import get_db
 from .validation import (CLIENT_EXTRA_LABELS, CONTRACT_EXTRA_LABELS, CONTRACT_LABELS, FIELD_LABELS, UFS,
@@ -128,6 +128,7 @@ def curva_put():
     db = get_db()
     try:
         changed = repo.save_faixas(db, parsed)
+        visitas.sincronizar(db)   # curva pode ter mudado: visitas automáticas pendentes seguem a nova frequência
         db.commit()
     except dbmod.Error:
         db.rollback()
@@ -241,7 +242,8 @@ def get_client(client_id: int):
     if row is None:
         return error("Cliente não encontrado.", 404)
     return jsonify({**repo.serialize(row), "pagamentos": repo.list_payments(db, client_id),
-                    "contratos": repo.list_client_contracts(db, client_id)})
+                    "contratos": repo.list_client_contracts(db, client_id),
+                    "visitas": visitas.resumo_cliente(db, client_id)})
 
 
 def _validate_client_payload(db, payload: dict, client_id: int | None):
@@ -296,13 +298,15 @@ def _save_client(client_id: int | None, success_status: int = 200):
         repo.save_client_extras(db, client_id, extras_mudancas)
         perfil.reclassificar(db, [client_id])
         perfil.salvar_manual(db, client_id, edicoes)
+        visitas.sincronizar(db, [client_id])   # valor do mês pode ter mudado a curva
         db.commit()
     except dbmod.IntegrityError:
         db.rollback()
         return error("Já existe um cliente com este código ou CNPJ.", 409)
     row = repo.get_client(db, client_id)
     return jsonify({**repo.serialize(row), "pagamentos": repo.list_payments(db, client_id),
-                    "contratos": repo.list_client_contracts(db, client_id)}), success_status
+                    "contratos": repo.list_client_contracts(db, client_id),
+                    "visitas": visitas.resumo_cliente(db, client_id)}), success_status
 
 
 @bp.post("/api/clientes")
@@ -718,6 +722,13 @@ def commit():
     except dbmod.Error:
         current_app.logger.exception("Falha ao gravar importação")
         return error("Não foi possível gravar a importação. Nenhum dado foi alterado.", 500)
+    try:   # a importação já foi gravada; as curvas podem ter mudado -> recalcula as visitas automáticas pendentes
+        db = get_db()
+        result["visitas"] = visitas.sincronizar(db)
+        db.commit()
+    except dbmod.Error:
+        get_db().rollback()
+        current_app.logger.exception("Falha ao recalcular as visitas automáticas após a importação")
     return jsonify(result)
 
 
@@ -811,3 +822,88 @@ def configs_from_file():
         return error(str(exc))
     except cfg.ConfigError as exc:
         return error(str(exc), exc.status)
+
+
+# --------------------------------------------------------------------------- agenda de visitas
+
+def _visita_erro(exc: visitas.VisitaErro):
+    return error(str(exc), exc.status, exc.campos or None)
+
+
+@bp.get("/api/configuracoes/visitas")
+def visitas_config_get():
+    return jsonify(visitas.load_config(get_db()))
+
+
+@bp.put("/api/configuracoes/visitas")
+def visitas_config_put():
+    """Frequência de visitas por curva (meses) e visitas iniciais manuais. Ao salvar, recalcula as automáticas."""
+    db = get_db()
+    try:
+        config = visitas.save_config(db, request.get_json(silent=True))
+        sync = visitas.sincronizar(db)
+        db.commit()
+    except visitas.VisitaErro as exc:
+        db.rollback()
+        return _visita_erro(exc)
+    return jsonify({**config, "sincronizacao": sync, "mensagem": "Configuração da agenda salva."})
+
+
+@bp.get("/api/visitas")
+def visitas_list():
+    a = request.args
+    return jsonify({"visitas": visitas.listar(get_db(), de=a.get("de"), ate=a.get("ate"), status=a.get("status", ""),
+                                              vendedor=a.get("vendedor", ""), cliente_id=a.get("cliente_id", type=int)),
+                    "hoje": visitas.hoje().isoformat(), "status": visitas.STATUS})
+
+
+@bp.get("/api/visitas/alertas")
+def visitas_alertas():
+    return jsonify(visitas.alertas(get_db()))
+
+
+def _visita_resposta(db, visita_id: int, status: int = 200):
+    row = visitas.get(db, visita_id)
+    item = visitas.listar(db, cliente_id=row["cliente_id"])
+    atual = next(v for v in item if v["id"] == visita_id)
+    return jsonify({"visita": atual, "cliente": visitas.resumo_cliente(db, row["cliente_id"])}), status
+
+
+@bp.post("/api/visitas")
+def visitas_create():
+    db = get_db()
+    try:
+        novo = visitas.criar(db, request.get_json(silent=True))
+        db.commit()
+    except visitas.VisitaErro as exc:
+        db.rollback()
+        return _visita_erro(exc)
+    except dbmod.IntegrityError:
+        db.rollback()
+        return error("Não foi possível salvar a visita (dados inválidos ou duplicados).", 409)
+    return _visita_resposta(db, novo, 201)
+
+
+@bp.put("/api/visitas/<int:visita_id>")
+def visitas_update(visita_id: int):
+    db = get_db()
+    try:
+        visitas.atualizar(db, visita_id, request.get_json(silent=True))
+        db.commit()
+    except visitas.VisitaErro as exc:
+        db.rollback()
+        return _visita_erro(exc)
+    except dbmod.IntegrityError:
+        db.rollback()
+        return error("Não foi possível salvar a visita (dados inválidos ou duplicados).", 409)
+    return _visita_resposta(db, visita_id)
+
+
+@bp.post("/api/visitas/sincronizar")
+def visitas_sync():
+    """Gera/recalcula as próximas visitas automáticas de toda a carteira (idempotente: nunca duplica)."""
+    db = get_db()
+    resultado = visitas.sincronizar(db)
+    db.commit()
+    return jsonify({**resultado, "mensagem": f"{resultado['criadas']} visita(s) automática(s) criada(s), "
+                                             f"{resultado['recalculadas']} recalculada(s)."})

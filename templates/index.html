@@ -18,6 +18,7 @@
       <nav>
         <span class="nav-section">Comercial</span>
         <a class="nav-item active" href="#clientes" data-view="clientes"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg><span>Clientes</span></a>
+        <a class="nav-item" href="#calendario" data-view="calendario"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>Calendário</span></a>
         <a class="nav-item" href="#importacao" data-view="importacao"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg><span>Importação</span></a>
         <span class="nav-section">Administração</span>
         <a class="nav-item" href="#configuracoes" data-view="configuracoes"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span>Configurações</span></a>
@@ -140,6 +141,17 @@
       </section>
       </div>
 
+      <section id="view-calendar" hidden>
+        <header class="page-header">
+          <div>
+            <h1>Calendário de visitas</h1>
+            <p class="muted">Agenda das visitas aos clientes. Clique em um dia para ver e adicionar visitas. Visitas realizadas
+              atualizam a última visita do cliente e, com a frequência por curva configurada, o sistema agenda a próxima.</p>
+          </div>
+        </header>
+        <div id="calendario-tela"></div>
+      </section>
+
       <section id="view-import" hidden>
         <header class="page-header">
           <div>
@@ -166,6 +178,14 @@
               Ao salvar, todos os clientes e meses já cadastrados são reclassificados.</p>
           </header>
           <div id="curva-body"></div>
+        </section>
+        <section class="card curva-card" aria-labelledby="agenda-title">
+          <header class="curva-head">
+            <h2 id="agenda-title">Frequência de visitas (Calendário)</h2>
+            <p class="muted">Quantos meses entre as visitas de cada curva e quantas visitas iniciais são agendadas à mão antes
+              de o sistema começar a agendar sozinho. A próxima visita é calculada pela última visita realizada e pela curva atual.</p>
+          </header>
+          <div id="agenda-body"></div>
         </section>
         <section class="card curva-card" aria-labelledby="fonte-title">
           <header class="curva-head">
@@ -273,6 +293,7 @@
         </details>
 
         <section class="form-section form-related" aria-label="Contratos e histórico">
+          <div class="history vis-box" id="visitas-box" hidden></div>
           <div class="history" id="contracts-box" hidden></div>
           <div class="related-row">
             <div class="history" id="history" hidden></div>
@@ -284,6 +305,46 @@
         <span class="spacer"></span>
         <button type="button" class="btn" data-close>Cancelar</button>
         <button type="submit" class="btn btn-primary" id="client-save">Salvar</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Cadastro / edição de visita (Calendário e ficha do cliente) -->
+  <dialog id="dlg-visita" class="modal modal-lg">
+    <form id="form-visita" novalidate>
+      <header class="modal-head">
+        <h2 id="vis-titulo">Nova visita</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Fechar">&times;</button>
+      </header>
+      <div class="modal-body">
+        <div id="vis-aviso"></div>
+        <div class="field vis-cliente-field">
+          <label for="vis-busca">Cliente *</label>
+          <div id="vis-cliente" class="vis-cliente"></div>
+          <div id="vis-busca-box">
+            <input id="vis-busca" type="search" autocomplete="off" placeholder="Digite o nome, código ou CNPJ do cliente">
+            <div id="vis-resultados" class="vis-resultados"></div>
+          </div>
+          <small class="err" id="vis-err-cliente_id"></small>
+        </div>
+        <div class="form-grid vis-grade">
+          <div class="field"><label for="vis-data">Data *</label><input id="vis-data" type="date" required><small class="err" id="vis-err-data"></small></div>
+          <div class="field"><label for="vis-hora">Horário</label><input id="vis-hora" type="time"><small class="err" id="vis-err-hora"></small></div>
+          <div class="field w2"><label for="vis-vendedor">Vendedor responsável</label><input id="vis-vendedor" list="vis-vendedores" maxlength="100"><datalist id="vis-vendedores"></datalist><small class="err" id="vis-err-vendedor"></small></div>
+          <div class="field"><label for="vis-status">Status</label>
+            <select id="vis-status"><option value="agendada">Agendada</option><option value="realizada">Realizada</option>
+              <option value="cancelada">Cancelada</option><option value="nao_realizada">Não realizada</option></select>
+            <small class="err" id="vis-err-status"></small></div>
+          <div class="field" id="vis-realizada-box" hidden><label for="vis-realizada-em">Realizada em</label><input id="vis-realizada-em" type="date">
+            <small class="help">Opcional. Vazio = data da visita (ou hoje, se ainda não chegou).</small><small class="err" id="vis-err-realizada_em"></small></div>
+          <div class="field w-full"><label for="vis-obs">Observações</label><textarea id="vis-obs" rows="4" maxlength="4000"></textarea><small class="err" id="vis-err-observacoes"></small></div>
+        </div>
+      </div>
+      <footer class="modal-foot">
+        <span class="muted foot-hint">Visitas não são apagadas: use “Cancelada” ou “Não realizada”.</span>
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancelar</button>
+        <button type="submit" class="btn btn-primary" id="vis-salvar">Salvar visita</button>
       </footer>
     </form>
   </dialog>
@@ -361,6 +422,7 @@
   <script src="{{ url_for('static', filename='app.js') }}?v={{ version }}"></script>
   <script src="{{ url_for('static', filename='perfil.js') }}?v={{ version }}"></script>
   <script src="{{ url_for('static', filename='importacao.js') }}?v={{ version }}"></script>
+  <script src="{{ url_for('static', filename='calendario.js') }}?v={{ version }}"></script>
   <script src="{{ url_for('static', filename='layout.js') }}?v={{ version }}"></script>
 </body>
 </html>

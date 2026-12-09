@@ -3,7 +3,7 @@
 Sistema web interno para cadastro e gerenciamento de clientes, com cadastro manual,
 importação de planilhas (Excel `.xlsx` e CSV) e classificação automática A+/A/B/C.
 
-> Esta etapa **não** inclui mapas, geolocalização, rotas, calendário de visitas nem integração com CRM.
+> Não inclui mapas, geolocalização, rotas nem integração com CRM. O **Calendário de visitas** foi incluído na rodada 20.
 
 ## Como executar
 
@@ -186,6 +186,7 @@ Cobertura principal:
 - `tests/test_app.py`: cadastro, edição, exclusão, importação, duplicidades, classificação (101 testes originais, com o ajuste de chamada descrito no HANDOFF).
 - `tests/test_formatos_reais.py`: formatos dos arquivos reais (17).
 - `tests/test_duas_planilhas.py`: importação com duas planilhas e mapeamentos padrão.
+- `tests/test_visitas.py`: rodada 20 — agenda de visitas (cadastro, conclusão, última visita, histórico, automação pela curva, mudança de curva, cancelamento, duplicidade, alertas).
 - `tests/test_regras_importacao.py`: rodada 19 — duas planilhas obrigatórias, bloqueios (contrato sem cliente, documento inválido, vínculo incorreto), tudo ou nada e clientes sem CPF/CNPJ cadastrados pelo nome.
 - `tests/test_curva_observacoes.py`: Curva ABC configurável e observações de clientes e contratos.
 - `tests/test_migracao.py`: migração do SQLite antigo (`tests/fixtures/etapa1.db`) para o PostgreSQL.
@@ -301,6 +302,39 @@ cliente ou pelo botão "Classificar agora" / "Reclassificar carteira agora" (`cl
   "Pendentes de identificação" na tela principal. Aviso na tela quando há clientes ainda não classificados.
 - Planilhas reais (banco de teste, 1.274 clientes): tipo 1.274/0 pendentes; segmento 1.196/78; contabilidade
   1.047/227; Região 1 509/765 (bairros sem regra); Região 2 1.248/26 (sem bairro); 484 contratados, 790 sem contrato.
+
+## Calendário de visitas (agenda e agendamento automático pela curva)
+
+Menu **Calendário**. Visitas gravadas no banco (tabela `visitas`), ligadas ao cliente e ao vendedor responsável (o mesmo
+texto do campo *Vendedor* do cadastro; não há tabela de vendedores). Nada é guardado no navegador.
+
+- **Vistas:** mês (dias com visitas destacados; clique no dia para ver e adicionar), dia e lista de tarefas agendadas.
+  Filtros por vendedor e status (inclusive "Atrasadas"). Funciona no celular.
+- **Visita:** cliente (busca por nome, código ou CNPJ), data e horário, vendedor, observações e status
+  (Agendada, Realizada, Cancelada, Não realizada).
+- **Realizada:** grava a data da realização (a data da visita, ou hoje se ela ainda não tinha chegado; pode ser
+  informada, nunca futura) e atualiza **Última visita realizada** do cliente. Os outros status não mexem nesse campo.
+  Visita realizada não é alterada nem substituída (só as observações) e nenhuma visita é apagada: cancelar é um status.
+- **Frequência por curva** (Configurações > *Frequência de visitas*): meses entre visitas de A+, A, B e C e quantas
+  visitas iniciais são feitas à mão antes da automação. **O sistema não tinha frequência definida e nenhuma é
+  presumida:** sem configuração, nada é gerado automaticamente.
+- **Agendamento automático:** próxima visita = última visita realizada + intervalo da **curva atual** (classificação
+  no mês de referência mais recente, a mesma da lista de clientes). Criada ao concluir uma visita e recalculada quando a
+  curva muda (importação, edição do valor do mês, faixas da Curva ABC) ou quando a frequência muda. Se a data prevista
+  já passou, a visita fica para hoje. O botão *Atualizar automáticas* roda a mesma regra para toda a carteira.
+- **Sem duplicidade:** só cria quando o cliente não tem nenhuma visita agendada; visita agendada pelo usuário nunca é
+  alterada; visita automática que o usuário edita (data, horário, vendedor) passa a ser manual. No banco, um índice
+  único impede duas automáticas pendentes para o mesmo cliente. O histórico nunca muda com a troca de curva.
+- **Alertas:** visitas próximas (próximos N dias, configurável), atrasadas (agendadas com data passada), clientes sem
+  visita realizada há mais de N meses (configurável; vazio = desligado) e clientes A+ e A fora do intervalo esperado
+  (inclui os nunca visitados), com botão para agendar.
+- **Ficha do cliente:** última visita realizada, próxima visita agendada, curva atual, frequência configurada,
+  situação do agendamento automático e histórico completo (data, vendedor, status, observações).
+- **API:** `GET/POST /api/visitas`, `PUT /api/visitas/<id>` (sem DELETE), `GET /api/visitas/alertas`,
+  `POST /api/visitas/sincronizar`, `GET/PUT /api/configuracoes/visitas`. Todas exigem login, como o resto do sistema.
+- **Banco:** tabela `visitas` e coluna `clientes.ultima_visita_realizada` (só adições). No Supabase, aplicar
+  `scripts/migrar_schema.py` e a seção 6c de `scripts/supabase_cloudflare.sql` (permissões do `app_clientes` sem DELETE
+  na tabela de visitas, RLS e política) ANTES de publicar o Worker.
 
 ## Importação de clientes e contratos (tela própria)
 

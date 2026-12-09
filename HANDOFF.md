@@ -5,7 +5,7 @@ Documento para outro Claude (ou desenvolvedor) continuar de onde parou. Idioma d
 ## 1. O que é o projeto
 Sistema web interno de clientes (Flask + Gunicorn no Render + PostgreSQL/Supabase + HTML/JS puro, sem dependências externas no front). Rodar: `pip install -r requirements.txt && python run.py` → http://127.0.0.1:5000. Dados em `data/clientes.db` (variável `CLIENTES_DATA_DIR` muda a pasta). Testes: `python -m pytest -q`.
 
-Fora de escopo (futuro, NÃO fazer agora): mapas, geolocalização, rotas, calendário de visitas, integração com CRM (Agendor), relatórios.
+Fora de escopo (futuro, NÃO fazer agora): mapas, geolocalização, rotas, integração com CRM (Agendor), relatórios. (Calendário de visitas: feito na rodada 20, a pedido do usuário.)
 
 ## 2. Etapa 1 (CONCLUÍDA e entregue)
 Tela "Clientes": tabela (código, cliente, CNPJ, cidade, estado, segmento, vendedor, valor do mês, classificação), busca por nome/código/CNPJ (sem acento), filtros (classificação, segmento, mês), ordenação, paginação; cadastro manual/edição/exclusão com confirmação; importação de uma planilha (xlsx/CSV) com mapeamento de colunas, prévia, duplicidades (por código ou CNPJ), tudo-ou-nada.
@@ -21,6 +21,25 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 6. Atualizar sem duplicar; não apagar dado por célula vazia; contrato identificado por **número do contrato** (não duplicar em importações semanais); **"Valor Parcela Futuro" NUNCA é usado automaticamente como valor mensal** — o usuário escolhe qual coluna é o valor mensal.
 
 ## 4. ESTADO ATUAL
+
+### Rodada 20 — Calendário de visitas e agendamento automático pela curva
+- **Análise do existente:** curva = `pagamentos_mensais` (curva atual = mês de referência mais recente, como a lista);
+  vendedor = texto em `clientes.vendedor` (sem tabela própria; a visita guarda o nome); nenhuma frequência de visita
+  existia → configuração nova em `configuracoes_sistema` (chave `agenda_visitas`), começando vazia (automação
+  desligada até o usuário definir). Permissões: todas as rotas novas passam pelo `exigir_login` global.
+- **Backend:** `clientes/visitas.py` (regras; sem commit) + rotas no fim de `routes.py`. Tabela `visitas` (status,
+  origem manual/automatica, realizada_em, previsto, curva; CHECK realizada ⇔ realizada_em; índice único parcial de
+  automática pendente por cliente) e coluna `clientes.ultima_visita_realizada`. `sincronizar()` é chamado ao
+  criar/editar visita, salvar a frequência, salvar cliente, salvar a Curva ABC e depois da importação (fora da
+  transação da importação; falha só vai para o log). Sem endpoint de exclusão.
+- **Decisões:** concluir antes da data agendada é permitido (realização = hoje); data prevista no passado → visita
+  automática para hoje; qualquer visita agendada (manual) bloqueia a criação automática; automática editada vira
+  manual; cancelar a automática deixa-a no histórico e a sincronização repõe a próxima pela mesma regra.
+- **Frontend:** `static/calendario.js` (mês/dia/lista, alertas, diálogo `dlg-visita`, bloco `visitas-box` na ficha,
+  seção de frequência em Configurações), estilos `.cal-*`/`.vis-*` em `layout.css`.
+- **Banco de produção/validação (Supabase):** precisa de `scripts/migrar_schema.py` + seção 6c de
+  `scripts/supabase_cloudflare.sql` antes do deploy (o Worker não faz DDL). **Ainda não aplicado.**
+- **Testes:** `tests/test_visitas.py` (20). Conferido no navegador (banco local `uiimport`, frequências de teste).
 
 ### Rodada 19 — importação com as duas planilhas obrigatórias, validação cruzada e tela própria
 - **Tela própria** (menu Importação, `#importacao`, `static/importacao.js`): campo de clientes e campo de contratos,

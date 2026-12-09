@@ -436,11 +436,13 @@ async function openClientForm(id = null) {
       clientForm.contracts = c.contratos || [];
       clientForm.extras = c.dados_extras || {};
       if (window.perfilPreencher) window.perfilPreencher(c);
+      if (window.renderVisitasFicha) window.renderVisitasFicha(c);
     } catch (err) { toast(err.message, "error"); return; }
   } else {
     defaultMonth = state.meta.mes_atual;
     definirRamo("");
     if (window.perfilPreencher) window.perfilPreencher(null);
+    if (window.renderVisitasFicha) window.renderVisitasFicha(null);
   }
   $("#c-mes").innerHTML = monthOptions(defaultMonth);
   $("#c-mes").value = defaultMonth;
@@ -529,7 +531,7 @@ function askDelete(id, row) {
   const code = row.querySelector(".code").textContent;
   confirmDialog({
     title: "Excluir cliente",
-    html: `Deseja excluir <b>${esc(name)}</b> (código ${esc(code)})? O cadastro, o histórico de pagamentos mensais e os contratos deste cliente serão removidos. <b>Esta ação não pode ser desfeita.</b>`,
+    html: `Deseja excluir <b>${esc(name)}</b> (código ${esc(code)})? O cadastro, o histórico de pagamentos mensais, os contratos e as visitas deste cliente serão removidos. <b>Esta ação não pode ser desfeita.</b>`,
     action: async () => {
       await api(`/api/clientes/${id}`, { method: "DELETE" });
       toast("Cliente excluído.");
@@ -554,7 +556,8 @@ function wireDelete() {
 /* ========================================================================
    Navegação entre telas
    ======================================================================== */
-const VIEWS = { clientes: ["#view-clients", "Clientes"], importacao: ["#view-import", "Importação"],
+const VIEWS = { clientes: ["#view-clients", "Clientes"], calendario: ["#view-calendar", "Calendário"],
+  importacao: ["#view-import", "Importação"],
   configuracoes: ["#view-config", "Configurações"] };
 
 function showView(name) {
@@ -569,8 +572,10 @@ function showView(name) {
   document.title = VIEWS[name][1];
   if ($("#topbar-page")) $("#topbar-page").textContent = VIEWS[name][1];
   if (name === "importacao" && window.abrirTelaImportacao) window.abrirTelaImportacao();
+  if (name === "calendario" && window.abrirCalendario) window.abrirCalendario();
   if (settings) {
     loadConfigs(); loadCurva();
+    if (window.loadAgendaConfig) window.loadAgendaConfig();
     if (window.loadFonteValor) window.loadFonteValor();
     if (window.loadRegioes) window.loadRegioes();
   }
