@@ -22,6 +22,31 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 
 ## 4. ESTADO ATUAL
 
+### Rodada 23 — Início, Tarefas, perfil do cliente, Relatórios e abertura sob demanda
+- **Menu:** Início · Clientes · Tarefas · Calendário · Relatórios · Importação · Configurações. Endereços:
+  `#inicio`, `#cliente/<id>`, `#tarefas?periodo=hoje&situacao=pendentes&tipo=presencial`,
+  `#clientes?classificacao=A&regiao1=...` (atalhos aplicam o filtro e limpam o endereço). Tela padrão: Início.
+- **Abertura sob demanda:** `GET /api/inicio?incluir=painel|clientes&meta=0|1` traz só o que a tela aberta usa.
+  Tarefas, Calendário, Relatórios e perfil buscam os dados em paralelo com os metadados (evento `meta-carregada`
+  completa as listas de filtros). Cada tela = 1 requisição na primeira visita, 0 ao voltar (cache de 15–30 s,
+  apagado em qualquer gravação). `api(url, {chave})` cancela a requisição anterior da mesma tela (AbortController).
+- **Início** (`clientes/painel.py::painel`, `GET /api/painel`): total, clientes por curva (mês mais recente),
+  visitas de hoje, tarefas pendentes, visitas atrasadas, A+/A sem acompanhamento (mesma regra de
+  `visitas.alertas`), agenda de hoje (Finalizar) e atividades recentes (tarefas manuais/concluídas + importações;
+  as tarefas automáticas não entram). Indicadores levam à lista correspondente.
+- **Tarefas:** aba própria (antes era uma vista do Calendário): cartões, Todas/Pendentes/Finalizadas, responsável,
+  tipo, período (qualquer data, hoje, 7/30 dias, este mês, atrasadas, personalizado), Finalizar, 30 por página.
+- **Perfil do cliente** (`#cliente/<id>`, clique na linha da lista): resumo (valor, contratos, última e próxima
+  visita), dados cadastrais, informações comerciais + valores mensais, contratos, próximas visitas (Finalizar),
+  frequência da tabela, histórico de visitas, observações; Editar usa o mesmo formulário de antes.
+- **Relatórios** (`painel.relatorios`, `GET /api/relatorios`): mesmos filtros da lista (`repository._where`):
+  curva, visitas realizadas/pendentes (6 meses), desempenho por vendedor, Região 1 e Região 2 em tabelas separadas,
+  evolução comercial (12 meses) e clientes sem visita presencial há N dias. Linhas abrem a lista filtrada.
+- A lista de clientes não envia mais `dados_extras` (só a ficha usa): resposta ~30% menor.
+- **Mapa não foi feito:** as colunas `latitude/longitude` existem mas nenhum cliente tem coordenadas (não há
+  geocodificação no sistema). Não foram inventadas.
+- Testes: `tests/test_painel_relatorios.py`.
+
 ### Rodada 22 — Desempenho e padrão visual
 - **Causa da demora:** cada requisição ao Worker custa ~0,4 s fixos (medido: `/api/meta` sem login 0,21–0,93 s,
   `/healthz` 0,42–0,55 s), e as telas faziam muitas requisições, algumas em sequência: abertura = 4 (sessão, meta,

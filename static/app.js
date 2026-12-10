@@ -29,11 +29,33 @@ const cacheApi = new Map();
 const cacheSet = (url, data) => cacheApi.set(url, { t: Date.now(), data });
 const cacheIdade = (url) => (cacheApi.has(url) ? Date.now() - cacheApi.get(url).t : Infinity);
 
+/* Requisições com `chave`: uma nova com a mesma chave cancela a anterior (troca rápida de tela ou de filtro).
+   A cancelada termina com erro `abortado`, que as telas ignoram (não é falha). */
+const emCurso = new Map();
+const erroAbortado = () => Object.assign(new Error("Requisição substituída por outra mais nova."), { abortado: true, fields: {} });
+
 async function api(url, options = {}) {
   const metodo = (options.method || "GET").toUpperCase();
   if (metodo === "GET" && options.cache && cacheIdade(url) <= options.cache) return cacheApi.get(url).data;
   const init = { ...options };
   delete init.cache;
+  const chave = init.chave;
+  delete init.chave;
+  let ctl = null;
+  if (chave) {
+    if (emCurso.has(chave)) emCurso.get(chave).abort();
+    ctl = new AbortController();
+    emCurso.set(chave, ctl);
+    init.signal = ctl.signal;
+  }
+  try {
+    return await apiFetch(url, init, metodo);
+  } finally {
+    if (chave && emCurso.get(chave) === ctl) emCurso.delete(chave);
+  }
+}
+
+async function apiFetch(url, init, metodo) {
   if (init.json !== undefined) {
     init.body = JSON.stringify(init.json);
     init.headers = { "Content-Type": "application/json", ...(init.headers || {}) };
@@ -42,7 +64,8 @@ async function api(url, options = {}) {
   let res;
   try {
     res = await fetch(url, init);
-  } catch {
+  } catch (err) {
+    if (err.name === "AbortError") throw erroAbortado();
     throw Object.assign(new Error("Não foi possível conectar ao servidor. Verifique se o sistema está em execução."), { fields: {} });
   }
   if (res.status === 401) {   // sessão expirada ou encerrada: volta para a tela de login
@@ -56,23 +79,25 @@ async function api(url, options = {}) {
   }
   if (metodo !== "GET" && metodo !== "HEAD") cacheApi.clear();   // dado mudou: nenhuma leitura antiga vale mais
   if (init.raw) return res;
-  const data = await res.json();
+  let data;
+  try { data = await res.json(); } catch (err) { if (err.name === "AbortError") throw erroAbortado(); throw err; }
   if (metodo === "GET") cacheSet(url, data);
   return data;
 }
 
 /* Mostra na hora o que já foi carregado (se houver) e, se tiver mais de `fresco` ms, busca de novo e redesenha só
    quando a resposta mudou. O carregamento aparece só na área (`box`), sem travar a tela. */
-async function carregarSecao(url, desenhar, { fresco = 15000, box = null } = {}) {
+async function carregarSecao(url, desenhar, { fresco = 15000, box = null, chave = null } = {}) {
   const antes = cacheApi.get(url);
   if (antes) desenhar(antes.data, true);
   if (antes && Date.now() - antes.t < fresco) return antes.data;
   if (box) box.classList.add("carregando");
   try {
-    const d = await api(url);
+    const d = await api(url, { chave });
     if (!antes || JSON.stringify(antes.data) !== JSON.stringify(d)) desenhar(d, false);
     return d;
   } catch (err) {
+    if (err.abortado) return undefined;           // outra busca mais nova assumiu
     if (!antes) throw err;
     toast(err.message, "error");     // mantém o que já estava na tela, mas avisa que não atualizou
     return antes.data;
@@ -133,6 +158,7 @@ async function loadMeta() {
 
 function aplicarMeta(meta) {
   state.meta = meta;
+  setTimeout(() => document.dispatchEvent(new Event("meta-carregada")));   // telas completam listas de filtros
   const { meses, segmentos, faixas } = state.meta;
 
   const monthSel = $("#f-month");
@@ -175,7 +201,7 @@ async function loadClients() {
   const params = paramsLista();
   const seq = (state.reqSeq = (state.reqSeq || 0) + 1);   // filtros trocados rápido: só a última resposta vale
   try {
-    const data = await api(`/api/clientes?${params}`);
+    const data = await api(`/api/clientes?${params}`, { chave: "lista" });
     if (seq !== state.reqSeq) return;
     const lastPage = Math.max(1, Math.ceil(data.total / data.por_pagina));
     if (state.page > lastPage) { state.page = lastPage; return loadClients(); }
@@ -183,9 +209,9 @@ async function loadClients() {
     state.listaEm = Date.now();
     renderTable(data);
   } catch (err) {
-    toast(err.message, "error");
+    if (!err.abortado) toast(err.message, "error");
   } finally {
-    table.classList.remove("loading");
+    if (seq === state.reqSeq) table.classList.remove("loading");
   }
 }
 
@@ -249,28 +275,67 @@ function renderTable(data) {
   if (window.aposTabela) window.aposTabela();   // ajuste das colunas à largura da tela (layout.js)
 }
 
-/* Metadados + indicadores + lista em UMA requisição (antes: /api/meta e, depois dela, /api/clientes e
-   /api/perfil/diagnostico). Usada na abertura e depois de gravações que mudam a lista. */
+/* Abertura em UMA requisição: sessão + metadados + só o conteúdo da tela aberta (Início: painel; Clientes:
+   indicadores e 1ª página da lista). As outras telas buscam os próprios dados quando são abertas. */
 let inicioPronto = null;
-async function refreshAll() {
+
+function aplicarLista(d, seq) {
+  cacheSet("/api/perfil/diagnostico", d.diagnostico);
+  if (window.carregarKpis) window.carregarKpis();
+  if (seq !== state.reqSeq) return;
+  state.total = d.clientes.total;
+  state.listaEm = Date.now();
+  if (state.mes !== d.clientes.mes && state.meta.meses.includes(d.clientes.mes)) { state.mes = d.clientes.mes; $("#f-month").value = state.mes; }
+  renderTable(d.clientes);
+}
+
+async function carregarInicio(incluir, { meta = true } = {}) {
+  const comLista = incluir.includes("clientes");
   const table = $("#table");
-  table.classList.add("loading");
-  const seq = (state.reqSeq = (state.reqSeq || 0) + 1);
+  const seq = comLista ? (state.reqSeq = (state.reqSeq || 0) + 1) : null;
+  if (comLista) table.classList.add("loading");
+  const qs = new URLSearchParams({ incluir: incluir.join(","), meta: meta ? "1" : "0" });
+  if (comLista) for (const [k, v] of paramsLista()) qs.set(k, v);
   try {
-    const d = await api(`/api/inicio?${paramsLista()}`);
-    aplicarMeta(d.meta);
-    cacheSet("/api/perfil/diagnostico", d.diagnostico);
-    if (window.carregarKpis) window.carregarKpis();
-    if (seq === state.reqSeq) {
-      state.total = d.clientes.total;
-      state.listaEm = Date.now();
-      if (state.mes !== d.clientes.mes && d.meta.meses.includes(d.clientes.mes)) { state.mes = d.clientes.mes; $("#f-month").value = state.mes; }
-      renderTable(d.clientes);
-    }
+    const d = await api(`/api/inicio?${qs}`, comLista ? { chave: "lista" } : {});
+    if (d.meta) aplicarMeta(d.meta);
+    if (d.painel) cacheSet("/api/painel", d.painel);
+    if (d.clientes) aplicarLista(d, seq);
     return d;
+  } catch (err) {
+    if (err.abortado) return {};
+    throw err;
   } finally {
-    table.classList.remove("loading");
+    if (comLista && seq === state.reqSeq) table.classList.remove("loading");
   }
+}
+
+/* Depois de gravações: metadados (meses, faixas, filtros) e a lista, se ela já foi aberta; a tela aberta é
+   redesenhada (o cache foi apagado pela gravação, então ela busca os dados novos). */
+async function refreshAll() {
+  const d = await carregarInicio(state.listaEm ? ["clientes"] : []);
+  recarregarTelaAtual();
+  return d;
+}
+
+function recarregarTelaAtual() {
+  const { nome, arg } = lerHash();
+  if (nome === "inicio" && window.abrirInicio) window.abrirInicio();
+  if (nome === "tarefas" && window.abrirTarefas) window.abrirTarefas();
+  if (nome === "relatorios" && window.abrirRelatorios) window.abrirRelatorios();
+  if (nome === "cliente" && window.abrirPerfilCliente) window.abrirPerfilCliente(+arg);
+}
+
+/* Filtros vindos de um atalho (Início, Relatórios, perfil): #clientes?classificacao=A&regiao1=Zona Leste */
+function aplicarParamsClientes(p) {
+  const pf = {};
+  for (const [k, v] of Object.entries(p)) if (!["classificacao", "mes", "q", "segmento"].includes(k) && v) pf[k] = v;
+  Object.assign(state, { q: p.q || "", cls: p.classificacao || "", seg: p.segmento || "", page: 1, pf });
+  if (p.mes) state.mes = p.mes;
+  $("#search").value = state.q; $("#f-class").value = state.cls;
+  if ($("#f-segment")) $("#f-segment").value = state.seg;
+  if (state.meta) $("#f-month").value = state.mes;
+  $$("[data-pf]").forEach((s) => { s.value = state.pf[s.dataset.pf] || ""; });
 }
 
 function wireMain() {
@@ -305,9 +370,9 @@ function wireMain() {
     if (btn.dataset.act === "edit") openClientForm(id);
     else askDelete(id, btn.closest("tr"));
   });
-  $("#tbody").addEventListener("dblclick", (e) => {
-    const row = e.target.closest("tr");
-    if (row && !e.target.closest("button")) openClientForm(+row.dataset.id);
+  $("#tbody").addEventListener("click", (e) => {      // clique na linha: perfil completo do cliente
+    const row = e.target.closest("tr[data-id]");
+    if (row && !e.target.closest("button, a, input")) location.hash = `#cliente/${row.dataset.id}`;
   });
 
   $("#empty").addEventListener("click", (e) => {
@@ -595,15 +660,16 @@ function confirmDialog({ title, html, label = "Excluir", action }) {
   $("#dlg-delete").showModal();
 }
 
-function askDelete(id, row) {
-  const name = row.querySelector(".client-name").textContent;
-  const code = row.querySelector(".code").textContent;
+function askDelete(id, row, dados = null) {
+  const name = dados ? dados.nome : row.querySelector(".client-name").textContent;
+  const code = dados ? dados.codigo : row.querySelector(".code").textContent;
   confirmDialog({
     title: "Excluir cliente",
     html: `Deseja excluir <b>${esc(name)}</b> (código ${esc(code)})? O cadastro, o histórico de pagamentos mensais, os contratos e as visitas deste cliente serão removidos. <b>Esta ação não pode ser desfeita.</b>`,
     action: async () => {
       await api(`/api/clientes/${id}`, { method: "DELETE" });
       toast("Cliente excluído.");
+      if (lerHash().nome === "cliente") location.hash = "#clientes";
       await refreshAll();
     },
   });
@@ -625,26 +691,49 @@ function wireDelete() {
 /* ========================================================================
    Navegação entre telas
    ======================================================================== */
-const VIEWS = { clientes: ["#view-clients", "Clientes"], calendario: ["#view-calendar", "Calendário"],
-  importacao: ["#view-import", "Importação"],
-  configuracoes: ["#view-config", "Configurações"] };
+const VIEWS = { inicio: ["#view-home", "Início"], clientes: ["#view-clients", "Clientes"],
+  tarefas: ["#view-tasks", "Tarefas"], calendario: ["#view-calendar", "Calendário"],
+  relatorios: ["#view-reports", "Relatórios"], importacao: ["#view-import", "Importação"],
+  configuracoes: ["#view-config", "Configurações"], cliente: ["#view-profile", "Cliente"] };
 
-async function showView(name) {
-  if (!VIEWS[name]) name = "clientes";
+/* #nome/argumento?filtros  (ex.: #cliente/42, #tarefas?periodo=hoje, #clientes?classificacao=A) */
+function lerHash() {
+  const [caminho, qs = ""] = location.hash.slice(1).split("?");
+  const [nome, arg] = caminho.split("/");
+  return { nome: VIEWS[nome] ? nome : "inicio", arg, params: Object.fromEntries(new URLSearchParams(qs)) };
+}
+
+async function showView(name, arg = null, params = {}) {
+  if (!VIEWS[name]) name = "inicio";
   const settings = name === "configuracoes";
   for (const [k, [sel]] of Object.entries(VIEWS)) $(sel).hidden = k !== name;
+  const menu = name === "cliente" ? "clientes" : name;
   $$(".nav-item").forEach((a) => {
-    const on = a.dataset.view === name;
+    const on = a.dataset.view === menu;
     a.classList.toggle("active", on);
     if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   });
   document.title = VIEWS[name][1];
   if ($("#topbar-page")) $("#topbar-page").textContent = VIEWS[name][1];
-  // a tela troca na hora; os dados da abertura (metadados) só são esperados por quem precisa deles
-  if (!state.meta && inicioPronto) { try { await inicioPronto; } catch { /* erro já mostrado */ } }
-  if (name === "clientes" && state.listaEm && Date.now() - state.listaEm > 60000) loadClients();   // lista antiga: atualiza
-  if (name === "importacao" && window.abrirTelaImportacao) window.abrirTelaImportacao();
+  // a tela troca na hora. Tarefas, Calendário, Relatórios e perfil buscam os dados já, em paralelo com a abertura
+  // (os filtros com listas de vendedores/regiões são completados quando os metadados chegam)
+  if (name === "tarefas" && window.abrirTarefas) window.abrirTarefas(params);
   if (name === "calendario" && window.abrirCalendario) window.abrirCalendario();
+  if (name === "relatorios" && window.abrirRelatorios) window.abrirRelatorios(params);
+  if (name === "cliente" && window.abrirPerfilCliente) window.abrirPerfilCliente(+arg);
+  // as demais usam os dados da abertura (Início: o painel já vem nela; Clientes/Configurações: metadados)
+  if (!state.meta && inicioPronto) { try { await inicioPronto; } catch { /* erro já mostrado */ } }
+  if (name === "clientes") {
+    if (Object.keys(params).length) {                 // atalho com filtros: aplica e limpa o endereço
+      aplicarParamsClientes(params);
+      history.replaceState(null, "", "#clientes");
+      carregarInicio(["clientes"], { meta: false }).catch((err) => toast(err.message, "error"));
+    } else if (!state.listaEm) {                      // 1ª visita (a abertura foi por outra tela)
+      carregarInicio(["clientes"], { meta: false }).catch((err) => toast(err.message, "error"));
+    } else if (Date.now() - state.listaEm > 60000) loadClients();   // lista antiga: atualiza
+  }
+  if (name === "inicio" && window.abrirInicio) window.abrirInicio();
+  if (name === "importacao" && window.abrirTelaImportacao) window.abrirTelaImportacao();
   if (settings) {
     // uma requisição para a tela toda; cada seção depois lê do cache (válido por 30 s, apagado em qualquer gravação)
     const URLS_CFG = ["/api/importacao/configuracoes", "/api/configuracoes/curva-abc", "/api/configuracoes/visitas",
@@ -661,7 +750,7 @@ async function showView(name) {
     if (window.loadRegioes) window.loadRegioes();
   }
 }
-const routeFromHash = () => showView(location.hash.replace("#", "") || "clientes");
+const routeFromHash = () => { const h = lerHash(); showView(h.nome, h.arg, h.params); };
 
 /* ========================================================================
    Importação de planilhas (clientes + contratos)
@@ -1425,7 +1514,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   wireClientForm();
   wireDelete();
   wireConfigs();
-  inicioPronto = refreshAll();
+  const h = lerHash();
+  if (h.nome === "clientes" && Object.keys(h.params).length) { aplicarParamsClientes(h.params); history.replaceState(null, "", "#clientes"); h.params = {}; }
+  inicioPronto = carregarInicio(h.nome === "clientes" ? ["clientes"] : h.nome === "inicio" ? ["painel"] : []);
   inicioPronto.catch((err) => toast(err.message, "error"));
   wireSession();
   routeFromHash();          // não espera a lista: Calendário/Configurações abrem em paralelo

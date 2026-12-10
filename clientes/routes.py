@@ -10,7 +10,7 @@ from pathlib import Path
 
 from flask import Blueprint, Response, current_app, jsonify, render_template, request
 
-from . import configs as cfg, db as dbmod, importer, perfil, repository as repo, visitas
+from . import configs as cfg, db as dbmod, importer, painel, perfil, repository as repo, visitas
 from .classification import LABELS, describe_faixas, validate_faixas
 from .db import get_db
 from .validation import (CLIENT_EXTRA_LABELS, CONTRACT_EXTRA_LABELS, CONTRACT_LABELS, FIELD_LABELS, UFS,
@@ -63,11 +63,31 @@ def meta():
 
 @bp.get("/api/inicio")
 def inicio():
-    """Abertura do sistema em UMA requisição (antes eram 4, duas delas em sequência): sessão, metadados, indicadores
-    e a primeira página da lista de clientes com os filtros recebidos (os mesmos de /api/clientes)."""
+    """Abertura do sistema em UMA requisição: sessão e metadados (`meta=0` dispensa) e só o conteúdo da tela aberta
+    (`incluir=clientes` -> indicadores + 1ª página da lista com os filtros de /api/clientes; `incluir=painel`)."""
     from .autenticacao import sessao
-    return jsonify({"sessao": sessao().get_json(), "meta": meta().get_json(),
-                    "diagnostico": perfil_diagnostico().get_json(), "clientes": list_clients().get_json()})
+    incluir = set(filter(None, request.args.get("incluir", "clientes").split(",")))
+    corpo = {}
+    if request.args.get("meta", "1") != "0":
+        corpo.update(sessao=sessao().get_json(), meta=meta().get_json())
+    if "clientes" in incluir:
+        corpo.update(diagnostico=perfil_diagnostico().get_json(), clientes=list_clients().get_json())
+    if "painel" in incluir:
+        corpo["painel"] = painel_get().get_json()
+    return jsonify(corpo)
+
+
+@bp.get("/api/painel")
+def painel_get():
+    """Página inicial: indicadores da carteira, agenda de hoje, clientes importantes sem acompanhamento, atividades."""
+    return jsonify(painel.painel(get_db()))
+
+
+@bp.get("/api/relatorios")
+def relatorios_get():
+    """Relatórios gerenciais com os mesmos filtros da lista de clientes (mês, vendedor, regiões, tipo...)."""
+    a = request.args
+    return jsonify(painel.relatorios(get_db(), dias_sem_visita=a.get("dias", 90, type=int), **_filtros(a)))
 
 
 # --------------------------------------------------------------------------- curva ABC

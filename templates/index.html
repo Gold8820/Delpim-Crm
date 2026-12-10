@@ -11,10 +11,13 @@
 <body>
   <div class="layout layout-top">
     <header class="appbar">
-      <div class="brand"><span class="brand-mark">IC</span><span class="brand-text">Inteligência Comercial</span></div>
+      <a class="brand" href="#inicio" title="Início"><span class="brand-mark">IC</span><span class="brand-text">Inteligência Comercial</span></a>
       <nav class="topnav" aria-label="Menu principal">
-        <a class="nav-item active" href="#clientes" data-view="clientes"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg><span>Clientes</span></a>
+        <a class="nav-item" href="#inicio" data-view="inicio"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg><span>Início</span></a>
+        <a class="nav-item" href="#clientes" data-view="clientes"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg><span>Clientes</span></a>
+        <a class="nav-item" href="#tarefas" data-view="tarefas"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V5a2 2 0 012-2h9"/></svg><span>Tarefas</span></a>
         <a class="nav-item" href="#calendario" data-view="calendario"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="17" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>Calendário</span></a>
+        <a class="nav-item" href="#relatorios" data-view="relatorios"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Relatórios</span></a>
         <a class="nav-item" href="#importacao" data-view="importacao"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg><span>Importação</span></a>
         <a class="nav-item" href="#configuracoes" data-view="configuracoes"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span>Configurações</span></a>
       </nav>
@@ -27,7 +30,49 @@
 
     <main class="main">
       <div class="content">
-      <div id="view-clients">
+      <section id="view-home" hidden>
+        <header class="page-header">
+          <div>
+            <h1>Início</h1>
+            <p class="muted" id="home-sub">&nbsp;</p>
+          </div>
+          <div class="actions">
+            <a class="btn" href="#clientes">Clientes</a>
+            <button class="btn btn-primary" type="button" data-nova-tarefa>+ Adicionar tarefa</button>
+          </div>
+        </header>
+        <div id="home-tela"></div>
+      </section>
+
+      <section id="view-tasks" hidden>
+        <header class="page-header">
+          <div>
+            <h1>Tarefas</h1>
+            <p class="muted" id="tk-sub">&nbsp;</p>
+          </div>
+          <div class="actions">
+            <a class="btn" href="#calendario">Ver no calendário</a>
+            <button class="btn btn-primary" type="button" data-nova-tarefa>+ Adicionar tarefa</button>
+          </div>
+        </header>
+        <div id="tarefas-tela"></div>
+      </section>
+
+      <section id="view-reports" hidden>
+        <header class="page-header">
+          <div>
+            <h1>Relatórios</h1>
+            <p class="muted" id="rel-sub">Carteira, regiões, vendedores e visitas, com os mesmos filtros da lista de clientes.</p>
+          </div>
+        </header>
+        <div id="rel-tela"></div>
+      </section>
+
+      <section id="view-profile" hidden>
+        <div id="perfil-tela"></div>
+      </section>
+
+      <div id="view-clients" hidden>
       <header class="page-header">
         <div>
           <h1>Clientes</h1>
@@ -426,5 +471,6 @@
   <script src="{{ url_for('static', filename='importacao.js') }}?v={{ version }}"></script>
   <script src="{{ url_for('static', filename='calendario.js') }}?v={{ version }}"></script>
   <script src="{{ url_for('static', filename='layout.js') }}?v={{ version }}"></script>
+  <script src="{{ url_for('static', filename='telas.js') }}?v={{ version }}"></script>
 </body>
 </html>
