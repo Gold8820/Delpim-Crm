@@ -270,10 +270,19 @@ def _serialize(r, curvas: dict, ref: date, tipos: dict) -> dict:
 
 
 def _serializar(db, rows) -> list[dict]:
+    from . import quadro                      # coluna do quadro (Kanban) em que cada tarefa aparece
     curvas = curvas_atuais(db, {r["cliente_id"] for r in rows})
     tipos = load_config(db)["tipos"]
+    cfg_quadro = quadro.load(db) if rows else None
     ref = hoje()
-    return [_serialize(r, curvas, ref, tipos) for r in rows]
+    out = []
+    for r in rows:
+        d = _serialize(r, curvas, ref, tipos)
+        col = quadro.coluna_efetiva(cfg_quadro, r["status"], r.get("etapa"))
+        d.update(etapa_id=col["id"] if col else None, etapa_nome=col["nome"] if col else None,
+                 etapa_cor=col["cor"] if col else None)
+        out.append(d)
+    return out
 
 
 def get(db, visita_id: int):
@@ -332,7 +341,7 @@ def resumo_cliente(db, cliente_id: int) -> dict:
     ref = hoje()
     rows = db.execute(_SELECT + "WHERE v.cliente_id = %s ORDER BY v.data DESC, v.hora DESC NULLS LAST, v.id DESC",
                       (cliente_id,)).fetchall()
-    historico = [_serialize(r, {cliente_id: curva}, ref, cfg["tipos"]) for r in rows]
+    historico = _serializar(db, rows)
     agendadas = sorted((v for v in historico if v["status"] == "agendada"), key=lambda v: (v["data"], v["hora"] or ""))
     regras = regras_do_cliente(cfg, c["regiao1"] if c else None, curva)
     ultima = c["ultima_visita_realizada"] if c else None

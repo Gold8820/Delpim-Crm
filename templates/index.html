@@ -378,13 +378,14 @@
           <div class="field"><label for="vis-data">Data *</label><input id="vis-data" type="date" required><small class="err" id="vis-err-data"></small></div>
           <div class="field"><label for="vis-hora">Horário</label><input id="vis-hora" type="time"><small class="err" id="vis-err-hora"></small></div>
           <div class="field w2"><label for="vis-vendedor">Vendedor responsável</label><input id="vis-vendedor" list="vis-vendedores" maxlength="100"><datalist id="vis-vendedores"></datalist><small class="err" id="vis-err-vendedor"></small></div>
-          <div class="field"><label for="vis-status">Status</label>
+          <div class="field"><label for="vis-status">Etapa</label>
             <select id="vis-status"><option value="agendada">Agendada</option><option value="realizada">Realizada</option>
               <option value="cancelada">Cancelada</option><option value="nao_realizada">Não realizada</option></select>
             <small class="err" id="vis-err-status"></small></div>
           <div class="field" id="vis-realizada-box" hidden><label for="vis-realizada-em">Realizada em</label><input id="vis-realizada-em" type="date">
             <small class="help">Opcional. Vazio = data da visita (ou hoje, se ainda não chegou).</small><small class="err" id="vis-err-realizada_em"></small></div>
           <div class="field w-full"><label for="vis-obs">Observações</label><textarea id="vis-obs" rows="4" maxlength="4000"></textarea><small class="err" id="vis-err-observacoes"></small></div>
+          <div class="field w-full" id="vis-historico" hidden></div>
         </div>
       </div>
       <footer class="modal-foot">

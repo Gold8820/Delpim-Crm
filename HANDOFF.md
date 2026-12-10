@@ -22,6 +22,26 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 
 ## 4. ESTADO ATUAL
 
+### Rodada 24 — Tarefas em quadro Kanban (colunas personalizáveis)
+- **Tela Tarefas:** botões *Lista | Quadro*. Os filtros (situação, responsável, tipo, período) valem para os dois.
+  Quadro = uma coluna por etapa, 30 cartões por coluna + "Carregar mais". Arrastar o cartão grava no banco
+  (`POST /api/visitas/<id>/mover {etapa}`); o cartão fica "salvando" e volta para a coluna original se a gravação
+  falhar. Em telas < 760px as colunas empilham e cada cartão tem o seletor "Mover para".
+- **Modelo:** `visitas.status` continua sendo o estado de negócio (agenda, alertas, relatórios e geração automática
+  não mudaram). Nova coluna `visitas.etapa` (nula = coluna de *entrada* do tipo). Cada coluna tem um tipo:
+  aberta→agendada, concluida→realizada, cancelada→cancelada, nao_realizada→nao_realizada (sem coluna desse tipo,
+  as não realizadas aparecem na entrada das canceladas). Regras mantidas: realizada não volta (409), data futura não
+  conclui (409), só presencial atualiza a última visita. Tarefa automática movida no quadro vira `ajustada`.
+- **Colunas** em `configuracoes_sistema` (chave `quadro_tarefas`), editadas no botão "Colunas do quadro"
+  (`GET/PUT /api/configuracoes/quadro`): renomear, criar, excluir, ordenar (arrastar ou setas), cor (paleta fixa),
+  coluna de entrada. Obrigatório ao menos uma coluna Em aberto, Concluída e Cancelada; o tipo de uma coluna salva
+  não muda (crie outra). Excluir coluna com tarefas → 409 com `campos.destinos`; o destino tem de ser do mesmo tipo.
+- **Histórico:** tabela `visitas_historico` (só SELECT/INSERT para app_clientes, RLS), gravada em qualquer mudança
+  de etapa/status (quadro, diálogo, Finalizar da lista, exclusão de coluna) com data e `g.usuario_email`.
+  Aparece no diálogo da tarefa (`GET /api/visitas/<id>/historico`).
+- **Supabase:** seção 6d de `scripts/supabase_cloudflare.sql` (só adições). Precisa ser aplicada antes do deploy.
+- Testes: `tests/test_quadro.py` (13).
+
 ### Rodada 23 — Início, Tarefas, perfil do cliente, Relatórios e abertura sob demanda
 - **Menu:** Início · Clientes · Tarefas · Calendário · Relatórios · Importação · Configurações. Endereços:
   `#inicio`, `#cliente/<id>`, `#tarefas?periodo=hoje&situacao=pendentes&tipo=presencial`,

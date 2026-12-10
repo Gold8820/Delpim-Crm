@@ -8,9 +8,9 @@ import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from flask import Blueprint, Response, current_app, jsonify, render_template, request
+from flask import Blueprint, Response, current_app, g, jsonify, render_template, request
 
-from . import configs as cfg, db as dbmod, importer, painel, perfil, repository as repo, visitas
+from . import configs as cfg, db as dbmod, importer, painel, perfil, quadro, repository as repo, visitas
 from .classification import LABELS, describe_faixas, validate_faixas
 from .db import get_db
 from .validation import (CLIENT_EXTRA_LABELS, CONTRACT_EXTRA_LABELS, CONTRACT_LABELS, FIELD_LABELS, UFS,
@@ -940,7 +940,7 @@ def _visita_resposta(db, visita_id: int, status: int = 200):
 def visitas_create():
     db = get_db()
     try:
-        novo = visitas.criar(db, request.get_json(silent=True))
+        novo = quadro.criar(db, request.get_json(silent=True), g.get("usuario_email"))
         visitas.sincronizar(db, [visitas.get(db, novo)["cliente_id"]])   # tarefa manual no mês substitui a automática
         db.commit()
     except visitas.VisitaErro as exc:
@@ -954,9 +954,23 @@ def visitas_create():
 
 @bp.put("/api/visitas/<int:visita_id>")
 def visitas_update(visita_id: int):
+    return _visita_atualizar(visita_id, request.get_json(silent=True))
+
+
+@bp.post("/api/visitas/<int:visita_id>/mover")
+def visitas_mover(visita_id: int):
+    """Quadro (Kanban): move a tarefa para outra coluna. O status segue o tipo da coluna; a mudança vai para o
+    histórico com data e usuário. Em caso de erro nada é gravado (e a tela devolve o cartão para a coluna original)."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or not body.get("etapa"):
+        return error("Informe a coluna de destino.")
+    return _visita_atualizar(visita_id, {"etapa": str(body["etapa"])})
+
+
+def _visita_atualizar(visita_id: int, body):
     db = get_db()
     try:
-        visitas.atualizar(db, visita_id, request.get_json(silent=True))
+        quadro.atualizar(db, visita_id, body, g.get("usuario_email"))
         visitas.sincronizar(db, [visitas.get(db, visita_id)["cliente_id"]])
         db.commit()
     except visitas.VisitaErro as exc:
@@ -964,8 +978,40 @@ def visitas_update(visita_id: int):
         return _visita_erro(exc)
     except dbmod.IntegrityError:
         db.rollback()
-        return error("Não foi possível salvar a visita (dados inválidos ou duplicados).", 409)
+        return error("Não foi possível salvar a tarefa (dados inválidos ou duplicados).", 409)
     return _visita_resposta(db, visita_id)
+
+
+@bp.get("/api/visitas/<int:visita_id>/historico")
+def visitas_historico(visita_id: int):
+    """Mudanças de etapa/status da tarefa (data e usuário)."""
+    return jsonify({"historico": quadro.historico(get_db(), visita_id)})
+
+
+@bp.get("/api/visitas/quadro")
+def visitas_quadro():
+    """Quadro Kanban: colunas com as primeiras tarefas e o total de cada uma, com os filtros da lista de tarefas."""
+    a = request.args
+    return jsonify(quadro.quadro(get_db(), situacao=a.get("situacao", "todas"), coluna_id=a.get("coluna") or None,
+                                 offset=a.get("offset", 0, type=int), de=a.get("de"), ate=a.get("ate"),
+                                 vendedor=a.get("vendedor", ""), tipo=a.get("tipo", ""), status=a.get("status", "")))
+
+
+@bp.get("/api/configuracoes/quadro")
+def quadro_config_get():
+    return jsonify(quadro.payload(get_db()))
+
+
+@bp.put("/api/configuracoes/quadro")
+def quadro_config_put():
+    db = get_db()
+    try:
+        d = quadro.salvar(db, request.get_json(silent=True), g.get("usuario_email"))
+        db.commit()
+    except visitas.VisitaErro as exc:
+        db.rollback()
+        return _visita_erro(exc)
+    return jsonify({**d, "mensagem": "Colunas do quadro salvas."})
 
 
 @bp.post("/api/visitas/sincronizar")
