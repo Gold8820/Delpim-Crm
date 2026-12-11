@@ -28,6 +28,9 @@ function toast(message, type = "success") {
 const cacheApi = new Map();
 const cacheSet = (url, data) => cacheApi.set(url, { t: Date.now(), data });
 const cacheIdade = (url) => (cacheApi.has(url) ? Date.now() - cacheApi.get(url).t : Infinity);
+function vencerCache(filtro = null) {
+  for (const [u, e] of cacheApi) if (!filtro || filtro(u)) e.t = 0;
+}
 
 /* Requisições com `chave`: uma nova com a mesma chave cancela a anterior (troca rápida de tela ou de filtro).
    A cancelada termina com erro `abortado`, que as telas ignoram (não é falha). */
@@ -77,7 +80,9 @@ async function apiFetch(url, init, metodo) {
     const body = await res.json().catch(() => ({}));
     throw Object.assign(new Error(body.erro || "Ocorreu um erro inesperado."), { fields: body.campos || {}, status: res.status });
   }
-  if (metodo !== "GET" && metodo !== "HEAD") cacheApi.clear();   // dado mudou: nenhuma leitura antiga vale mais
+  // dado mudou: toda leitura guardada fica VENCIDA (não é apagada). A tela mostra o que já tinha e busca de novo em
+  // segundo plano (carregarSecao); quem chama com {cache} também busca de novo. Nada antigo passa por atual.
+  if (metodo !== "GET" && metodo !== "HEAD") vencerCache();
   if (init.raw) return res;
   let data;
   try { data = await res.json(); } catch (err) { if (err.name === "AbortError") throw erroAbortado(); throw err; }

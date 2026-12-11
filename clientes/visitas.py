@@ -269,11 +269,11 @@ def _serialize(r, curvas: dict, ref: date, tipos: dict) -> dict:
     return d
 
 
-def _serializar(db, rows) -> list[dict]:
+def _serializar(db, rows, cfg_quadro=None) -> list[dict]:
     from . import quadro                      # coluna do quadro (Kanban) em que cada tarefa aparece
     curvas = curvas_atuais(db, {r["cliente_id"] for r in rows})
     tipos = load_config(db)["tipos"]
-    cfg_quadro = quadro.load(db) if rows else None
+    cfg_quadro = cfg_quadro or (quadro.load(db) if rows else None)
     ref = hoje()
     out = []
     for r in rows:

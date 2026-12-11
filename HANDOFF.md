@@ -22,6 +22,19 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 
 ## 4. ESTADO ATUAL
 
+### Rodada 27 — Tarefas: troca de visualização sem nova consulta
+- Causa da demora: (1) qualquer gravação apagava TODO o cache (`cacheApi.clear()`), então a próxima troca de aba
+  buscava tudo de novo com a tela em carregamento; (2) depois de cada arraste o quadro inteiro era buscado de novo;
+  (3) abrir o quadro fazia 2× `/api/configuracoes/quadro` (7 consultas cada, com contagem por coluna) só para ter
+  os nomes das colunas; (4) dados valiam só 15 s.
+- Agora: gravações só *vencem* o cache (`vencerCache()`, entradas ficam com t=0): a tela mostra o que já tinha e
+  confere em segundo plano. Mover cartão atualiza o cartão com a resposta do servidor e corrige o quadro guardado
+  e as listas guardadas no lugar (`aplicarMovida`), sem buscar o quadro. As colunas vêm na própria resposta do
+  quadro (config completa só no diálogo "Colunas do quadro"). A outra visualização é pré-carregada em segundo plano
+  (`preCarregar`, chave `tarefas-pre`). Validade das tarefas: 60 s (`FRESCO_TAREFAS`). Quadro: 5 consultas (era 6).
+- Medido (900 ms artificiais por requisição): abrir Tarefas 3 → 2 requisições; trocas Quadro/Lista 0 req. e < 10 ms;
+  após arrastar, trocar para Lista: antes 3 req. e 6,4 s em carregamento, agora aparece na hora (1 conferência).
+
 ### Rodada 26 — Tarefas: um quadro só com o fluxo completo
 - Sem os botões Todas/Pendentes/Finalizadas: a tela Tarefas abre no **Quadro** com todas as colunas sempre
   visíveis (mesmo vazias e mesmo com o filtro "Atrasadas"); a Lista continua como alternativa, também com todas.

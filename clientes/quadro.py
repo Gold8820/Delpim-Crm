@@ -310,7 +310,7 @@ def quadro(db, *, situacao="todas", coluna_id=None, offset=0, limite=POR_COLUNA,
             resultado[r["coluna"]]["total"] = r["total_coluna"]
             resultado[r["coluna"]]["rows"].append(r)
     todas = [r for c in cols for r in resultado[c["id"]]["rows"]]
-    ser = {v["id"]: v for v in visitas._serializar(db, todas)} if todas else {}
+    ser = {v["id"]: v for v in visitas._serializar(db, todas, cfg)} if todas else {}
     return {"hoje": visitas.hoje().isoformat(), "situacao": situacao,
             "colunas": [{**c, "total": resultado[c["id"]]["total"],
                          "visitas": [ser[r["id"]] for r in resultado[c["id"]]["rows"]]} for c in cols]}

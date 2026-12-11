@@ -303,7 +303,6 @@
       });
       ligarArrasto(box);
     }
-    garantirQuadroCfg().catch(() => {});
     renderFiltrosTarefas();
     carregarTarefas();
   }
@@ -333,7 +332,8 @@
         if (tk.urlAtual !== url) return;
         tk.hoje = d.hoje; tk.lista = d.visitas; tk.total = d.total || 0;
         renderTarefas();
-      }, { fresco: 15000, box: $("#tk-corpo"), chave: "tarefas" });
+      }, { fresco: FRESCO_TAREFAS, box: $("#tk-corpo"), chave: "tarefas" });
+      preCarregar(urlQuadro());
     } catch (err) {
       if (tk.urlAtual !== url) return;
       $("#tk-corpo").innerHTML = `<div class="notice erro">Não foi possível carregar as tarefas: ${esc(err.message)}
@@ -401,6 +401,7 @@
   /* --------------------------------------------------------------- quadro (Kanban) */
   // colunas personalizáveis (Configurações do quadro); o tipo da coluna define o status gravado na tarefa
   const quadro = { cfg: null, dados: null, url: "", arrasto: null };
+  const FRESCO_TAREFAS = 60000;   // dados das tarefas valem 60 s; gravações feitas aqui já atualizam na hora
   const TIPOS_COLUNA = { aberta: "Em aberto", concluida: "Concluída", cancelada: "Cancelada", nao_realizada: "Não realizada" };
   const CORES = { cinza: "Cinza", azul: "Azul", verde: "Verde", amarelo: "Amarelo", laranja: "Laranja", vermelho: "Vermelho", roxo: "Roxo" };
 
@@ -427,16 +428,29 @@
     return `/api/visitas/quadro?${qs}`;
   }
 
+  /* As colunas (nome, tipo, cor, entrada) já vêm na resposta do quadro: sem requisição separada. A configuração
+     completa (com o total de cada coluna) só é buscada ao abrir "Colunas do quadro". */
+  function colunasDoQuadro(d) {
+    if (d && d.colunas) quadro.cfg = { ...(quadro.cfg || {}), colunas: d.colunas.map(({ id, nome, tipo, cor, entrada }) => ({ id, nome, tipo, cor, entrada })) };
+  }
+
+  /* A outra visualização (lista/quadro) é buscada em segundo plano depois que a atual aparece: trocar fica imediato. */
+  function preCarregar(url) {
+    if (cacheIdade(url) < FRESCO_TAREFAS) return;
+    api(url, { chave: "tarefas-pre" }).catch(() => {});
+  }
+
   async function carregarQuadro() {
     const url = urlQuadro();
     quadro.url = url;
-    garantirQuadroCfg().catch(() => {});
     try {
       await carregarSecao(url, (d) => {
         if (quadro.url !== url || tk.vista !== "quadro") return;
         quadro.dados = d; tk.hoje = d.hoje;
+        colunasDoQuadro(d);
         renderQuadro();
-      }, { fresco: 15000, box: $("#tk-corpo"), chave: "tarefas" });
+      }, { fresco: FRESCO_TAREFAS, box: $("#tk-corpo"), chave: "tarefas" });
+      preCarregar(urlTarefas());
     } catch (err) {
       if (quadro.url !== url) return;
       $("#tk-corpo").innerHTML = `<div class="notice erro">Não foi possível carregar o quadro: ${esc(err.message)}
@@ -494,8 +508,9 @@
     if (el && lista) { lista.querySelector(".kb-vazio")?.remove(); lista.prepend(el); el.classList.add("salvando"); }
     const de = v.etapa_id;
     ajustarTotal(de, -1); ajustarTotal(destino, 1);
+    let r;
     try {
-      const r = await api(`/api/visitas/${id}/mover`, { method: "POST", json: { etapa: destino } });
+      r = await api(`/api/visitas/${id}/mover`, { method: "POST", json: { etapa: destino } });
       if (r.visita.status === "realizada" && v.status !== "realizada") {
         toast(r.visita.tipo === "presencial" ? `Visita concluída em ${dataBR(r.visita.realizada_em)}. Última visita do cliente atualizada.`
           : `Tarefa concluída em ${dataBR(r.visita.realizada_em)}.`);
@@ -507,7 +522,29 @@
       if (!el) renderQuadro();
       return;
     }
-    carregarQuadro();          // confere com o banco (ordem, totais e dados atualizados)
+    aplicarMovida(r.visita, de, destino, el);
+  }
+
+  /* Depois de gravar: o cartão passa a mostrar o estado devolvido pelo servidor (status, etapa, atraso) e os dados
+     guardados do quadro são corrigidos no lugar — sem buscar o quadro inteiro de novo. As listas guardadas recebem a
+     tarefa atualizada e ficam vencidas (conferem com o banco em segundo plano quando forem abertas). */
+  function aplicarMovida(nova, de, destino, el) {
+    const d = quadro.dados;
+    const cOrig = colunaDoQuadro(de), cDest = colunaDoQuadro(nova.etapa_id);
+    if (cOrig) cOrig.visitas = cOrig.visitas.filter((x) => x.id !== nova.id);
+    if (cDest) cDest.visitas.unshift(nova);
+    if (nova.etapa_id !== destino) {             // o servidor pôs em outra coluna: corrige os totais e redesenha
+      ajustarTotal(destino, -1); ajustarTotal(nova.etapa_id, 1);
+      renderQuadro();
+    } else if (el && el.isConnected) el.outerHTML = cartaoKb(nova);
+    else renderQuadro();
+    if (d && quadro.url) cacheSet(quadro.url, d);
+    for (const [u, e] of cacheApi) {
+      if (u === quadro.url || !u.startsWith("/api/visitas")) continue;
+      const trocar = (lista) => Array.isArray(lista) && lista.forEach((x, i) => { if (x && x.id === nova.id) lista[i] = nova; });
+      trocar(e.data && e.data.visitas);
+      (e.data && e.data.colunas || []).forEach((c) => trocar(c.visitas));
+    }
   }
 
   function ligarArrasto(box) {
