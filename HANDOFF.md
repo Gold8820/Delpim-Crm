@@ -22,6 +22,12 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 
 ## 4. ESTADO ATUAL
 
+### Rodada 25 — Clientes em cartões
+- Botões *Tabela | Cartões* na lista de clientes. Os cartões usam a mesma resposta de `/api/clientes` (mesma
+  pesquisa, filtros, ordem e paginação): classe, código, nome/razão social, tipo e regiões, cidade/UF, vendedor e
+  valor no mês; clique abre o perfil, com botões Editar e Excluir. A escolha de colunas fica oculta nos cartões.
+  A escolha da visualização fica só na memória da página (volta para Tabela ao recarregar). Só front-end.
+
 ### Rodada 24 — Tarefas em quadro Kanban (colunas personalizáveis)
 - **Tela Tarefas:** botões *Lista | Quadro*. Os filtros (situação, responsável, tipo, período) valem para os dois.
   Quadro = uma coluna por etapa, 30 cartões por coluna + "Carregar mais". Arrastar o cartão grava no banco

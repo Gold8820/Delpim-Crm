@@ -150,7 +150,8 @@ const badge = (cls) => (cls ? `<span class="badge cls-${esc(cls)}">${esc(cls)}</
 /* ========================================================================
    Estado e tela principal
    ======================================================================== */
-const state = { q: "", cls: "", seg: "", mes: "", sort: "codigo", dir: "asc", page: 1, perPage: 25, meta: null, total: 0 };
+const state = { q: "", cls: "", seg: "", mes: "", sort: "codigo", dir: "asc", page: 1, perPage: 25, meta: null, total: 0,
+  vista: "tabela" };   // vista da lista: tabela | cartoes (mesmos dados, filtros, ordem e paginação)
 
 async function loadMeta() {
   aplicarMeta(await api("/api/meta"));
@@ -244,9 +245,12 @@ function renderTable(data) {
       </div></td></tr>`;
   }).join("");
 
+  state.ultimaLista = data;
+  renderCartoes(data);
   const empty = $("#empty");
   const none = data.clientes.length === 0;
-  $("#table").hidden = none;
+  $("#table").hidden = none || state.vista === "cartoes";
+  $("#cli-cards").hidden = none || state.vista !== "cartoes";
   empty.hidden = !none;
   if (none) {
     empty.innerHTML = data.total_geral === 0
@@ -273,6 +277,38 @@ function renderTable(data) {
     th.setAttribute("aria-sort", active ? (state.dir === "asc" ? "ascending" : "descending") : "none");
   });
   if (window.aposTabela) window.aposTabela();   // ajuste das colunas à largura da tela (layout.js)
+}
+
+/* Visualização em cartões: os mesmos clientes da página atual (mesma requisição, filtros, ordem e paginação). */
+function renderCartoes(data) {
+  const box = $("#cli-cards");
+  if (state.vista !== "cartoes") { box.innerHTML = ""; return; }
+  box.innerHTML = data.clientes.map((c) => {
+    const sub = c.razao_social && c.nome_fantasia && c.razao_social !== c.nome_fantasia ? c.razao_social : "";
+    const local = [c.cidade, c.estado].filter(Boolean).join(" / ");
+    const regioes = [c.regiao1, c.regiao2].filter(Boolean).join(" · ");
+    return `<article class="cli-card" data-id="${c.id}" tabindex="0">
+      <div class="cli-card-topo">${badge(c.classificacao)}<span class="code">${esc(c.codigo)}</span>
+        <span class="cli-card-acoes"><button type="button" data-act="edit" aria-label="Editar ${esc(c.nome)}" title="Editar"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg></button>
+        <button type="button" class="del" data-act="delete" aria-label="Excluir ${esc(c.nome)}" title="Excluir"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg></button></span></div>
+      <div class="client-name" title="${esc(c.nome)}">${esc(c.nome)}</div>
+      ${sub ? `<div class="client-sub" title="${esc(sub)}">${esc(sub)}</div>` : ""}
+      <dl class="cli-card-dl">
+        ${c.tipo_cadastro || regioes ? `<div><dt>Tipo / Região</dt><dd>${esc([c.tipo_cadastro, regioes].filter(Boolean).join(" · "))}</dd></div>` : ""}
+        <div><dt>Cidade</dt><dd>${esc(local || "—")}</dd></div>
+        <div><dt>Vendedor</dt><dd>${esc(c.vendedor || "—")}</dd></div>
+        <div><dt>Valor no mês</dt><dd class="num">${brl(c.valor_centavos)}</dd></div>
+      </dl>
+      ${c.situacao_contratual === "Cliente sem contrato" ? `<span class="tag-sem">sem contrato</span>` : ""}
+    </article>`;
+  }).join("");
+}
+
+function trocarVistaClientes(vista) {
+  state.vista = vista;
+  $$("[data-vista-cli]").forEach((b) => { const on = b.dataset.vistaCli === vista; b.classList.toggle("ativo", on); b.setAttribute("aria-pressed", on); });
+  document.querySelector(".col-menu").hidden = vista === "cartoes";     // escolha de colunas vale para a tabela
+  if (state.ultimaLista) renderTable(state.ultimaLista);
 }
 
 /* Abertura em UMA requisição: sessão + metadados + só o conteúdo da tela aberta (Início: painel; Clientes:
@@ -373,6 +409,19 @@ function wireMain() {
   $("#tbody").addEventListener("click", (e) => {      // clique na linha: perfil completo do cliente
     const row = e.target.closest("tr[data-id]");
     if (row && !e.target.closest("button, a, input")) location.hash = `#cliente/${row.dataset.id}`;
+  });
+
+  $$("[data-vista-cli]").forEach((b) => b.addEventListener("click", () => trocarVistaClientes(b.dataset.vistaCli)));
+  $("#cli-cards").addEventListener("click", (e) => {
+    const card = e.target.closest(".cli-card");
+    if (!card) return;
+    const btn = e.target.closest("button[data-act]");
+    if (btn) { if (btn.dataset.act === "edit") openClientForm(+card.dataset.id); else askDelete(+card.dataset.id, card); return; }
+    location.hash = `#cliente/${card.dataset.id}`;
+  });
+  $("#cli-cards").addEventListener("keydown", (e) => {
+    const card = e.target.closest(".cli-card");
+    if (card && e.key === "Enter" && e.target === card) location.hash = `#cliente/${card.dataset.id}`;
   });
 
   $("#empty").addEventListener("click", (e) => {

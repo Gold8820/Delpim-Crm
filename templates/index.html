@@ -115,6 +115,10 @@
             </select>
           </label>
           <div class="toolbar-buttons">
+            <div class="chips" role="group" aria-label="Visualização da lista">
+              <button type="button" class="chip ativo" data-vista-cli="tabela" aria-pressed="true">Tabela</button>
+              <button type="button" class="chip" data-vista-cli="cartoes" aria-pressed="false">Cartões</button>
+            </div>
             <label class="filter filter-inline ordem-sel">
               <span>Ordenar</span>
               <select id="f-ordem" aria-label="Ordenar a lista">
@@ -169,6 +173,7 @@
             </thead>
             <tbody id="tbody"></tbody>
           </table>
+          <div class="cli-cards" id="cli-cards" hidden></div>
         </div>
         <div class="empty" id="empty" hidden></div>
         <footer class="table-footer">
