@@ -22,6 +22,15 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 
 ## 4. ESTADO ATUAL
 
+### Rodada 26 — Tarefas: um quadro só com o fluxo completo
+- Sem os botões Todas/Pendentes/Finalizadas: a tela Tarefas abre no **Quadro** com todas as colunas sempre
+  visíveis (mesmo vazias e mesmo com o filtro "Atrasadas"); a Lista continua como alternativa, também com todas.
+  Atalhos do Início com `situacao=` são ignorados. As 6 colunas cabem lado a lado a partir de ~1280px.
+- Pelo quadro qualquer tarefa vai para qualquer coluna, inclusive **reabrir uma realizada**
+  (`visitas.atualizar(..., reabrir=True)`): `realizada_em` volta a nulo, a última visita do cliente é recalculada pelas
+  visitas que continuam realizadas (mesma regra `_atualizar_ultima`) e a mudança fica em `visitas_historico`.
+  Fora do quadro (PUT /api/visitas/<id>) a realizada continua travada. Data futura continua sem poder concluir.
+
 ### Rodada 25 — Clientes em cartões
 - Botões *Tabela | Cartões* na lista de clientes. Os cartões usam a mesma resposta de `/api/clientes` (mesma
   pesquisa, filtros, ordem e paginação): classe, código, nome/razão social, tipo e regiões, cidade/UF, vendedor e

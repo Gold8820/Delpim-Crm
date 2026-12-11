@@ -28,8 +28,8 @@
     vendedor: "", status: "", tipo: "", alertaAberto: null, urlAtual: "",
   };
   // tela Tarefas (aba própria): filtros e página atual
-  const tk = { situacao: "pendentes", periodo: "todas", de: "", ate: "", pagina: 1, vendedor: "", tipo: "",
-    lista: [], total: 0, urlAtual: "", hoje: null, vista: "lista" };   // vista: lista | quadro (Kanban)
+  const tk = { situacao: "todas", periodo: "todas", de: "", ate: "", pagina: 1, vendedor: "", tipo: "",
+    lista: [], total: 0, urlAtual: "", hoje: null, vista: "quadro" };   // vista: lista | quadro (Kanban)
   const POR_PAGINA = 30;
   const ICO = {"cal": "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M16 2v4M8 2v4M3 10h18\"/></svg>", "user": "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M4 21v-1a6 6 0 0112 0v1\"/></svg>", "check": "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 6L9 17l-5-5\"/></svg>"};
 
@@ -279,15 +279,14 @@
       const [de, ate] = periodoTarefas();
       if (de) qs.set("de", de);
       if (ate) qs.set("ate", ate);
-      if (tk.situacao === "pendentes") qs.set("status", "agendada");
-      else if (tk.situacao === "finalizadas") qs.set("status", "realizada");
     }
     qs.set("pagina", tk.pagina); qs.set("por_pagina", POR_PAGINA);
     return `/api/visitas?${qs}`;
   }
 
   function abrirTarefas(params = {}) {
-    const chaves = ["situacao", "periodo", "tipo", "vendedor"].filter((k) => params[k] !== undefined);
+    // todas as situações juntas (quadro com o fluxo completo): o parâmetro "situacao" dos atalhos é ignorado
+    const chaves = ["periodo", "tipo", "vendedor"].filter((k) => params[k] !== undefined);
     if (chaves.length) {                     // atalho do Início: aplica os filtros e limpa o endereço
       for (const k of chaves) tk[k] = params[k];
       tk.pagina = 1;
@@ -311,11 +310,9 @@
 
   function renderFiltrosTarefas() {
     const f = tk;
-    const chip = (k, r) => `<button type="button" class="chip${f.situacao === k ? " ativo" : ""}" data-situacao="${k}"${f.periodo === "atrasadas" ? " disabled" : ""}>${r}</button>`;
     const vis = (k, r) => `<button type="button" class="chip${f.vista === k ? " ativo" : ""}" data-vista-tk="${k}" aria-pressed="${f.vista === k}">${r}</button>`;
     $("#tk-filtros").innerHTML = `
       <div class="chips" role="group" aria-label="Visualização">${vis("lista", "Lista")}${vis("quadro", "Quadro")}</div>
-      <div class="chips" role="group" aria-label="Situação">${chip("todas", "Todas")}${chip("pendentes", "Pendentes")}${chip("finalizadas", "Finalizadas")}</div>
       <label class="filter filter-inline"><span>Responsável</span><select id="tk-vendedor"><option value="">Todos</option>
         ${vendedores().map((v) => `<option${v === f.vendedor ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
       <label class="filter filter-inline"><span>Tipo</span><select id="tk-tipo"><option value="">Todos</option>
@@ -347,7 +344,7 @@
   function renderTarefas() {
     const f = tk;
     const rot = (PERIODOS.find(([k]) => k === f.periodo) || [, ""])[1].toLowerCase();
-    $("#tk-sub").textContent = `${f.total.toLocaleString("pt-BR")} tarefa(s)${f.periodo === "atrasadas" ? " atrasadas" : ` · ${f.situacao === "todas" ? "todas as situações" : f.situacao} · ${rot}`}`;
+    $("#tk-sub").textContent = `${f.total.toLocaleString("pt-BR")} tarefa(s)${f.periodo === "atrasadas" ? " atrasadas" : ` · todas as etapas · ${rot}`}`;
     if (!tk.lista.length) { $("#tk-corpo").innerHTML = `<p class="muted cal-vazio">Nenhuma tarefa com estes filtros.</p>`; return; }
     const ini = (f.pagina - 1) * POR_PAGINA + 1;
     const fim = Math.min(f.total, ini + tk.lista.length - 1);
@@ -394,8 +391,6 @@
     if (card) { abrirCartao(+card.dataset.kb); return; }
     const fin = e.target.closest("[data-finalizar]");
     if (fin) { finalizar(fin, tk.lista, carregarTarefas); return; }
-    const sit = e.target.closest("[data-situacao]");
-    if (sit) { tk.situacao = sit.dataset.situacao; tk.pagina = 1; renderFiltrosTarefas(); carregarTarefas(); return; }
     const pag = e.target.closest("[data-tf-pag]");
     if (pag) { tk.pagina += +pag.dataset.tfPag; carregarTarefas(); $("#view-tasks").scrollIntoView({ block: "start" }); return; }
     const vis = e.target.closest("[data-visita]");
@@ -451,13 +446,12 @@
 
   function opcoesMover(v) {
     const cols = (quadro.cfg && quadro.cfg.colunas) || (quadro.dados ? quadro.dados.colunas : []);
-    return cols.map((c) => `<option value="${esc(c.id)}"${c.id === v.etapa_id ? " selected" : ""}${v.status === "realizada" && c.tipo !== "concluida" ? " disabled" : ""}>${esc(c.nome)}</option>`).join("");
+    return cols.map((c) => `<option value="${esc(c.id)}"${c.id === v.etapa_id ? " selected" : ""}>${esc(c.nome)}</option>`).join("");
   }
 
   function cartaoKb(v) {
-    const travada = v.status === "realizada";
-    return `<article class="kb-card${v.atrasada ? " atrasada" : ""}${travada ? " travada" : ""}" data-kb="${v.id}" draggable="${!travada}" tabindex="0"
-        title="${travada ? "Tarefa realizada: o histórico é preservado (não volta para outra etapa)" : "Arraste para outra coluna ou clique para ver os detalhes"}">
+    return `<article class="kb-card${v.atrasada ? " atrasada" : ""}" data-kb="${v.id}" draggable="true" tabindex="0"
+        title="Arraste para outra coluna ou clique para ver os detalhes">
       <div class="kb-l1">${tipoTag(v)} <b>${esc(v.tipo_rotulo || rotuloTipo(v.tipo))}</b>${v.atrasada ? ` <span class="vis-status st-atrasada">Atrasada</span>` : ""}</div>
       <div class="kb-cliente">${esc(v.cliente_nome)}</div>
       <div class="kb-meta"><span title="Prazo">${ICO.cal} ${esc(dataBR(v.data))}${v.hora ? ` ${esc(v.hora)}` : ""}</span>
@@ -495,11 +489,6 @@
   async function moverTarefa(id, destino, el = null) {
     const v = visitaDoQuadro(id);
     if (!v || v.etapa_id === destino) return;
-    const col = (quadro.cfg && quadro.cfg.colunas || []).find((c) => c.id === destino) || colunaDoQuadro(destino);
-    if (v.status === "realizada" && col && col.tipo !== "concluida") {
-      toast("Tarefa realizada não volta para outra etapa: o histórico é preservado.", "error");
-      return;
-    }
     const origem = el ? { pai: el.parentElement, prox: el.nextSibling } : null;
     const lista = $(`.kb-lista[data-col="${CSS.escape(destino)}"]`);
     if (el && lista) { lista.querySelector(".kb-vazio")?.remove(); lista.prepend(el); el.classList.add("salvando"); }
@@ -524,7 +513,7 @@
   function ligarArrasto(box) {
     box.addEventListener("dragstart", (e) => {
       const card = e.target.closest(".kb-card");
-      if (!card || card.classList.contains("travada")) return;
+      if (!card) return;
       quadro.arrasto = { id: +card.dataset.kb, el: card };
       e.dataTransfer.effectAllowed = "move";
       e.dataTransfer.setData("text/plain", card.dataset.kb);

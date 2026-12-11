@@ -66,13 +66,25 @@ def test_mover_grava_status_etapa_e_historico(client):
     assert sum(c["total"] for c in q.values()) == 1 and q["realizada"]["total"] == 1
 
 
-def test_realizada_nao_volta_e_futura_nao_conclui(client):
+def test_reabrir_realizada_pelo_quadro_e_futura_nao_conclui(client):
     cid = _cliente(client)
+    antiga = _tarefa(client, cid, data="2026-12-01")
+    client.post(f"/api/visitas/{antiga['id']}/mover", json={"etapa": "realizada"})
     v = _tarefa(client, cid)
-    client.post(f"/api/visitas/{v['id']}/mover", json={"etapa": "realizada"})
-    r = client.post(f"/api/visitas/{v['id']}/mover", json={"etapa": "pendente"})
-    assert r.status_code == 409
-    assert client.get("/api/visitas?status=realizada").json["visitas"][0]["etapa_id"] == "realizada"
+    r = client.post(f"/api/visitas/{v['id']}/mover", json={"etapa": "realizada"})
+    assert r.json["cliente"]["ultima_visita_realizada"] == "2026-12-05"
+    # qualquer coluna para qualquer coluna: reabrir tira a data da realização e recalcula a última visita
+    r = client.post(f"/api/visitas/{v['id']}/mover", json={"etapa": "em_tratamento"})
+    assert r.status_code == 200, r.json
+    assert r.json["visita"]["status"] == "agendada" and r.json["visita"]["realizada_em"] is None
+    assert r.json["visita"]["etapa_id"] == "em_tratamento"
+    assert r.json["cliente"]["ultima_visita_realizada"] == "2026-12-01"          # a outra visita realizada
+    h = client.get(f"/api/visitas/{v['id']}/historico").json["historico"]
+    assert (h[0]["etapa_anterior"], h[0]["etapa_nova"], h[0]["status_anterior"]) == ("Realizada", "Em tratamento", "realizada")
+    r = client.post(f"/api/visitas/{v['id']}/mover", json={"etapa": "cancelada"})
+    assert r.json["visita"]["status"] == "cancelada"
+    # fora do quadro a tarefa realizada continua travada (só observações)
+    assert client.put(f"/api/visitas/{antiga['id']}", json={"status": "agendada"}).status_code == 409
     futura = _tarefa(client, cid, data="2026-12-20", tipo="whatsapp")
     r = client.post(f"/api/visitas/{futura['id']}/mover", json={"etapa": "realizada"})
     assert r.status_code == 409
@@ -197,8 +209,9 @@ def test_quadro_filtros_situacao_e_paginas(client):
     assert len(mais) == 1 and len(mais[0]["visitas"]) == 5
     vistos = [x["id"] for x in q["pendente"]["visitas"]] + [x["id"] for x in mais[0]["visitas"]]
     assert len(set(vistos)) == 35                                   # páginas sem repetir tarefas
-    assert set(_quadro(client, "situacao=pendentes")) == {"pendente", "em_andamento", "em_tratamento"}
-    assert set(_quadro(client, "situacao=finalizadas")) == {"realizada"}
+    todas = ["pendente", "em_andamento", "em_tratamento", "realizada", "nao_realizada", "cancelada"]
+    assert list(_quadro(client)) == todas                                   # todas as colunas, mesmo vazias
+    assert list(_quadro(client, "status=atrasada")) == todas
     so_whats = _quadro(client, "tipo=whatsapp")
     assert all(x["tipo"] == "whatsapp" for x in so_whats["pendente"]["visitas"])
     assert _quadro(client, "vendedor=Bia")["pendente"]["total"] == 0

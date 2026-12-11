@@ -9,8 +9,9 @@ na tarefa (o mesmo status de sempre, usado pela agenda, alertas, relatórios e g
     nao_realizada -> nao_realizada  (opcional: sem coluna desse tipo, essas tarefas aparecem na 1ª coluna cancelada)
 
 A tarefa guarda a coluna em `visitas.etapa`. Sem etapa (tarefa nova, gerada automaticamente ou concluída pela
-lista) ela fica na coluna de *entrada* do tipo correspondente. As regras de antes continuam: tarefa realizada não
-volta (histórico preservado), tarefa com data futura não pode ser concluída, só presencial atualiza a última visita.
+lista) ela fica na coluna de *entrada* do tipo correspondente. Pelo quadro qualquer tarefa vai para qualquer coluna:
+reabrir uma realizada tira a data da realização e recalcula a última visita do cliente (a mudança fica no histórico).
+Continua: tarefa com data futura não pode ser concluída e só visita presencial atualiza a última visita.
 As colunas ficam em configuracoes_sistema (chave quadro_tarefas); o histórico, em visitas_historico.
 """
 from __future__ import annotations
@@ -237,13 +238,11 @@ def atualizar(db, visita_id: int, body, usuario=None) -> None:
         if col is None:
             raise QuadroErro("Esta coluna não existe mais. Atualize a tela.", {"etapa": "Coluna inexistente."},
                              status=409)
-        if antes["status"] == "realizada" and col["tipo"] != "concluida":
-            raise QuadroErro("Tarefa realizada não volta para outra etapa: o histórico é preservado.", status=409)
         body["status"] = _status_para(cfg, col, antes["status"])
         if body["status"] == "realizada" and antes["status"] != "realizada" and antes["data"] > visitas.hoje().isoformat():
             raise QuadroErro("Uma tarefa com data futura não pode ser concluída.",
                              {"status": "Uma tarefa com data futura não pode estar realizada."}, status=409)
-    visitas.atualizar(db, visita_id, body)
+    visitas.atualizar(db, visita_id, body, reabrir=col is not None)
     depois = visitas.get(db, visita_id)
     if col is not None:
         nova_etapa = col["id"]
@@ -288,9 +287,8 @@ def quadro(db, *, situacao="todas", coluna_id=None, offset=0, limite=POR_COLUNA,
     """Colunas com as primeiras tarefas de cada uma (e o total), com os filtros da lista de tarefas.
     `coluna_id` + `offset`: próxima página de uma coluna (botão "carregar mais")."""
     cfg = load(db)
+    # todas as colunas aparecem sempre (fluxo completo numa tela só); `situacao` fica só por compatibilidade
     tipos_vis = {"pendentes": {"aberta"}, "finalizadas": {"concluida"}}.get(situacao, set(TIPOS))
-    if filtros.get("status") == "atrasada":
-        tipos_vis = {"aberta"}
     cols = [c for c in cfg["colunas"] if c["tipo"] in tipos_vis and (not coluna_id or c["id"] == coluna_id)]
     where, params = visitas._filtro_lista(**{k: filtros.get(k) for k in ("de", "ate", "vendedor", "tipo", "status")})
     caso, caso_params = [], []

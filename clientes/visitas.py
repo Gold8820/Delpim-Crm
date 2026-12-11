@@ -441,7 +441,10 @@ def criar(db, body: dict) -> int:
     return novo
 
 
-def atualizar(db, visita_id: int, body: dict) -> None:
+def atualizar(db, visita_id: int, body: dict, reabrir: bool = False) -> None:
+    """`reabrir`: só pelo quadro (Kanban) — a tarefa realizada pode voltar para uma etapa em aberto/cancelada.
+    A data da realização sai da tarefa, a última visita do cliente é recalculada pelas visitas que continuam
+    realizadas e a mudança fica registrada em visitas_historico (data e usuário)."""
     if not isinstance(body, dict):
         raise VisitaErro("Dados inválidos.")
     atual = get(db, visita_id)
@@ -450,9 +453,10 @@ def atualizar(db, visita_id: int, body: dict) -> None:
     if "cliente_id" in body and body["cliente_id"] not in (None, "") and int(body["cliente_id"]) != atual["cliente_id"]:
         raise VisitaErro("O cliente de uma tarefa não pode ser trocado. Cancele esta e agende outra.")
     v, erros = _limpar(body, parcial=True)
+    reaberta = reabrir and atual["status"] == "realizada" and v.get("status", "realizada") != "realizada"
     if atual["status"] == "realizada":
-        # tarefa concluída: o histórico é preservado; só as observações podem ser completadas
-        if {k for k in v if k != "observacoes" and v[k] != atual[k]}:
+        # tarefa concluída: o histórico é preservado; só as observações (ou, pelo quadro, a etapa) mudam
+        if {k for k in v if k not in ("observacoes", "status" if reaberta else "") and v[k] != atual[k]}:
             raise VisitaErro("Esta tarefa já foi realizada e não pode ser alterada nem substituída "
                              "(somente as observações).", status=409)
     if erros:
@@ -460,14 +464,14 @@ def atualizar(db, visita_id: int, body: dict) -> None:
     novo = {k: v.get(k, atual[k]) for k in ("data", "hora", "vendedor", "observacoes", "status", "tipo")}
     # concluir antes da data agendada é permitido (foi feita antes): a data da realização nunca é futura
     concluiu = atual["status"] != "realizada" and novo["status"] == "realizada"
-    realizada_em = _data_realizacao(v, novo["data"]) if concluiu else atual["realizada_em"]
+    realizada_em = _data_realizacao(v, novo["data"]) if concluiu else (None if reaberta else atual["realizada_em"])
     ajustada = bool(atual["ajustada"]) or (atual["origem"] == "automatica"
                                            and any(novo[k] != atual[k] for k in ("data", "hora", "vendedor", "tipo")))
     db.execute("UPDATE visitas SET data = %s, hora = %s, vendedor = %s, observacoes = %s, status = %s, tipo = %s, "
                "ajustada = %s, realizada_em = %s, atualizado_em = %s WHERE id = %s",
                (novo["data"], novo["hora"], novo["vendedor"], novo["observacoes"], novo["status"], novo["tipo"],
                 ajustada, realizada_em, now(), visita_id))
-    if concluiu and novo["tipo"] == TIPO_VISITA:
+    if (concluiu or reaberta) and novo["tipo"] == TIPO_VISITA:
         _atualizar_ultima(db, atual["cliente_id"])
 
 

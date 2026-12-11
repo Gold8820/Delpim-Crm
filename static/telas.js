@@ -46,7 +46,7 @@
         ${ag.tipoTag(v)}<div class="ls-info"><a href="#cliente/${v.cliente_id}"><b>${esc(v.cliente_nome)}</b></a>
           <span class="muted">${esc(v.tipo_rotulo || ag.rotuloTipo(v.tipo))}${v.hora ? ` · ${esc(v.hora)}` : ""} · ${esc(v.vendedor || "sem responsável")}</span></div>
         <button type="button" class="btn btn-sm" data-finalizar="${v.id}">Finalizar</button></li>`).join("")}</ul>
-        ${d.tarefas_hoje > d.agenda_hoje.length ? `<a class="link-mais" href="#tarefas?periodo=hoje&situacao=pendentes">Ver as ${n(d.tarefas_hoje)} tarefas de hoje</a>` : ""}`
+        ${d.tarefas_hoje > d.agenda_hoje.length ? `<a class="link-mais" href="#tarefas?periodo=hoje">Ver as ${n(d.tarefas_hoje)} tarefas de hoje</a>` : ""}`
       : `<p class="muted vazio">Nenhuma tarefa pendente para hoje.</p>`;
 
     const sem = !d.regras_configuradas ? `<p class="muted vazio">Configure as regras de frequência em Configurações.</p>`
@@ -70,8 +70,8 @@
     $("#home-tela").innerHTML = `
       <section class="kpis kpis-inicio" aria-label="Indicadores">
         ${kpi("Clientes na carteira", d.total_clientes, "#clientes")}
-        ${kpi("Visitas hoje", d.visitas_hoje, "#tarefas?periodo=hoje&situacao=pendentes&tipo=presencial", "", "Visitas presenciais agendadas para hoje")}
-        ${kpi("Tarefas pendentes", d.tarefas_pendentes, "#tarefas?periodo=todas&situacao=pendentes", "", "Tarefas agendadas de hoje em diante (todos os tipos)")}
+        ${kpi("Visitas hoje", d.visitas_hoje, "#tarefas?periodo=hoje&tipo=presencial", "", "Visitas presenciais agendadas para hoje")}
+        ${kpi("Tarefas pendentes", d.tarefas_pendentes, "#tarefas?periodo=todas", "", "Tarefas agendadas de hoje em diante (todos os tipos)")}
         ${kpi("Visitas atrasadas", d.visitas_atrasadas, "#tarefas?periodo=atrasadas&tipo=presencial", d.visitas_atrasadas ? "alert" : "", "Visitas presenciais agendadas com data passada")}
         ${kpi("A+ e A sem acompanhamento", d.total_sem_acompanhamento, "#relatorios", d.total_sem_acompanhamento ? "warn" : "", "Visita presencial prevista pela tabela de frequência e não realizada")}
       </section>
