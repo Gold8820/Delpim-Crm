@@ -54,8 +54,9 @@ def test_mover_grava_status_etapa_e_historico(client):
     assert r.status_code == 200, r.json
     assert r.json["visita"]["etapa_id"] == "em_andamento" and r.json["visita"]["status"] == "agendada"
     r = client.post(f"/api/visitas/{v['id']}/mover?resumo=1", json={"etapa": "realizada"})
-    assert r.json["visita"]["status"] == "realizada" and r.json["visita"]["realizada_em"] == "2026-12-05"
-    assert r.json["cliente"]["ultima_visita_realizada"] == "2026-12-05"     # presencial concluída atualiza
+    assert r.json["visita"]["status"] == "realizada" and r.json["visita"]["realizada_em"] == "2026-12-08"  # dia real
+    assert r.json["visita"]["data"] == "2026-12-05"                          # agendada continua
+    assert r.json["cliente"]["ultima_visita_realizada"] == "2026-12-08"     # presencial concluída atualiza
     h = client.get(f"/api/visitas/{v['id']}/historico").json["historico"]
     assert [(x["etapa_anterior"], x["etapa_nova"]) for x in h] == [("Em andamento", "Realizada"), ("Pendente", "Em andamento")]
     assert h[0]["status_anterior"] == "agendada" and h[0]["status_novo"] == "realizada" and h[0]["alterado_em"]
@@ -66,13 +67,12 @@ def test_mover_grava_status_etapa_e_historico(client):
     assert sum(c["total"] for c in q.values()) == 1 and q["realizada"]["total"] == 1
 
 
-def test_reabrir_realizada_pelo_quadro_e_futura_nao_conclui(client):
+def test_reabrir_realizada_pelo_quadro_e_futura_conclui_com_data_real(client):
     cid = _cliente(client)
-    antiga = _tarefa(client, cid, data="2026-12-01")
-    client.post(f"/api/visitas/{antiga['id']}/mover?resumo=1", json={"etapa": "realizada"})
+    antiga = _tarefa(client, cid, data="2026-12-01", status="realizada")     # visita já feita, registrada depois
     v = _tarefa(client, cid)
     r = client.post(f"/api/visitas/{v['id']}/mover?resumo=1", json={"etapa": "realizada"})
-    assert r.json["cliente"]["ultima_visita_realizada"] == "2026-12-05"
+    assert r.json["cliente"]["ultima_visita_realizada"] == "2026-12-08"
     # qualquer coluna para qualquer coluna: reabrir tira a data da realização e recalcula a última visita
     r = client.post(f"/api/visitas/{v['id']}/mover?resumo=1", json={"etapa": "em_tratamento"})
     assert r.status_code == 200, r.json
@@ -85,13 +85,13 @@ def test_reabrir_realizada_pelo_quadro_e_futura_nao_conclui(client):
     assert r.json["visita"]["status"] == "cancelada"
     # fora do quadro a tarefa realizada continua travada (só observações)
     assert client.put(f"/api/visitas/{antiga['id']}", json={"status": "agendada"}).status_code == 409
-    futura = _tarefa(client, cid, data="2026-12-20", tipo="whatsapp")
+    # tarefa futura pode ser concluída antes: vale o dia real, a data agendada fica
+    futura = _tarefa(client, cid, data="2026-12-20", hora="14:00", tipo="whatsapp")
     r = client.post(f"/api/visitas/{futura['id']}/mover?resumo=1", json={"etapa": "realizada"})
-    assert r.status_code == 409
-    assert visitas.hoje() == HOJE
-    atual = next(x for x in client.get("/api/visitas").json["visitas"] if x["id"] == futura["id"])
-    assert atual["status"] == "agendada" and atual["etapa_id"] == "pendente"     # nada foi gravado
-    assert client.get(f"/api/visitas/{futura['id']}/historico").json["historico"] == []
+    assert r.status_code == 200, r.json
+    f = r.json["visita"]
+    assert (f["status"], f["data"], f["hora"], f["realizada_em"]) == ("realizada", "2026-12-20", "14:00", "2026-12-08")
+    assert f["finalizada_em"].startswith("2026-12-08T") and f["finalizada_em"].endswith("-03:00")
 
 
 def test_coluna_inexistente_nao_grava(client):

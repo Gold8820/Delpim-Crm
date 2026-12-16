@@ -267,9 +267,10 @@ def test_so_visita_presencial_atualiza_a_ultima_visita(client, consulta):
     editar(client, b["id"], status="nao_realizada")
     assert ficha(client, cid)["ultima_visita_realizada"] is None
     c = nova(client, cid, "2026-12-05")["visita"]
-    d = editar(client, c["id"], status="realizada")
-    assert d["visita"]["realizada_em"] == "2026-12-05" and d["cliente"]["ultima_visita_realizada"] == "2026-12-05"
-    assert consulta("SELECT ultima_visita_realizada FROM clientes WHERE id = %s", (cid,))[0][0] == "2026-12-05"
+    d = editar(client, c["id"], status="realizada")              # finalizada hoje (08/12), agendada para 05/12
+    assert d["visita"]["realizada_em"] == "2026-12-08" and d["cliente"]["ultima_visita_realizada"] == "2026-12-08"
+    assert d["visita"]["data"] == "2026-12-05"                      # a data agendada não muda
+    assert consulta("SELECT ultima_visita_realizada FROM clientes WHERE id = %s", (cid,))[0][0] == "2026-12-08"
     # visita automática de janeiro concluída antes da data: realização = hoje
     jan = todas(consulta, cid, tipo="presencial", competencia="2027-01")[0]
     assert editar(client, jan["id"], status="realizada")["cliente"]["ultima_visita_realizada"] == "2026-12-08"
@@ -379,3 +380,51 @@ def test_dia_util_ignora_fim_de_semana_e_feriados_nacionais():
     assert visitas.dia_util(2026, 4, 3) == date(2026, 4, 6)     # 03/04/2026 é Sexta-feira Santa
     assert visitas.dia_util(2027, 11, 2) == date(2027, 11, 3)   # 02/11 Finados
     assert visitas.dia_util(2027, 2, 30) == date(2027, 2, 26)   # mês com menos dias úteis: último dia útil
+
+
+# --------------------------------------------------------------------------- finalização pelo calendário (rodada 31)
+
+@pytest.mark.parametrize("agendada", ["2026-12-20", "2026-12-08", "2026-12-01"])   # futura, do dia, atrasada
+def test_finalizar_grava_momento_real_e_usuario_sem_mudar_o_agendamento(app, client, consulta, monkeypatch, agendada):
+    from datetime import datetime
+    app.config["USUARIO_LOCAL"] = "vendedor@empresa.com"          # usuário da sessão (sem login no teste)
+    cid = cliente(client, "1")
+    v = nova(client, cid, agendada, hora="14:00")["visita"]
+    instante = datetime(2026, 12, 8, 14, 35, 12, tzinfo=visitas.FUSO_BRASILIA)
+    monkeypatch.setattr(visitas, "agora", lambda: instante)
+    r = client.put(f"/api/visitas/{v['id']}?resumo=1", json={"status": "realizada"})
+    assert r.status_code == 200, r.json
+    f = r.json["visita"]
+    assert (f["data"], f["hora"]) == (agendada, "14:00")                          # agendamento preservado
+    assert f["status"] == "realizada" and f["realizada_em"] == "2026-12-08"
+    assert f["finalizada_em"] == "2026-12-08T14:35:12-03:00"                       # horário real, com fuso
+    assert f["finalizada_por"] == "vendedor@empresa.com"
+    assert r.json["cliente"]["ultima_visita_realizada"] == "2026-12-08"
+    banco = consulta("SELECT data, hora, status, finalizada_em, finalizada_por FROM visitas WHERE id = %s", (v["id"],))[0]
+    assert tuple(banco) == (agendada, "14:00", "realizada", "2026-12-08T14:35:12-03:00", "vendedor@empresa.com")
+    # sai das pendentes e aparece nas finalizadas
+    assert v["id"] not in [x["id"] for x in client.get("/api/visitas?status=agendada").json["visitas"]]
+    assert v["id"] in [x["id"] for x in client.get("/api/visitas?status=realizada").json["visitas"]]
+
+
+def test_horario_do_navegador_e_ignorado(client, monkeypatch):
+    cid = cliente(client, "1")
+    v = nova(client, cid, "2026-12-20")["visita"]
+    r = client.put(f"/api/visitas/{v['id']}", json={"status": "realizada", "finalizada_em": "2030-01-01T00:00:00",
+                                                    "finalizada_por": "outra@pessoa.com"})
+    f = r.json["visita"]
+    assert f["finalizada_em"].startswith("2026-12-08T") and f["finalizada_por"] != "outra@pessoa.com"
+
+
+def test_hoje_usa_horario_de_brasilia(monkeypatch):
+    from datetime import datetime, timezone as tz
+    import clientes.visitas as m
+
+    class Relogio(datetime):
+        @classmethod
+        def now(cls, tzinfo=None):                                 # 01:30 UTC de 17/12 = 22:30 de 16/12 em Brasília
+            return datetime(2026, 12, 17, 1, 30, tzinfo=tz.utc).astimezone(tzinfo)
+    monkeypatch.setattr(m, "datetime", Relogio)
+    monkeypatch.undo()                                             # desfaz o dia fixo do arquivo só para este teste
+    monkeypatch.setattr(m, "datetime", Relogio)
+    assert m.hoje().isoformat() == "2026-12-16"

@@ -214,6 +214,8 @@ SCHEMA = [
         origem TEXT NOT NULL DEFAULT 'manual' CHECK (origem IN ('manual', 'automatica')),
         tipo TEXT NOT NULL DEFAULT 'presencial' CHECK (tipo IN ('presencial', 'whatsapp', 'homio')),
         realizada_em TEXT,          -- data da realização (só para status realizada)
+        finalizada_em TEXT,         -- momento REAL do clique em Finalizar (servidor, horário de Brasília, com fuso)
+        finalizada_por TEXT,        -- usuário que finalizou (e-mail do login)
         competencia TEXT CHECK (competencia IS NULL OR competencia ~ '^[0-9]{4}-[0-1][0-9]$'),  -- mês da regra
         curva TEXT,                 -- tarefa automática: curva usada na geração
         regiao TEXT,                -- tarefa automática: região usada na geração
@@ -307,7 +309,7 @@ _ADDITIONS = {
                  "ultima_visita_realizada": "TEXT"},
     "contratos": {"observacoes": "TEXT", "dados_extras": "JSONB NOT NULL DEFAULT '{}'::jsonb"},
     # quadro (Kanban): coluna da tarefa (vazia = coluna de entrada do status)
-    "visitas": {"etapa": "TEXT"},
+    "visitas": {"etapa": "TEXT", "finalizada_em": "TEXT", "finalizada_por": "TEXT"},
 }
 
 

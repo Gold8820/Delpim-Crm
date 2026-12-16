@@ -11,7 +11,7 @@ na tarefa (o mesmo status de sempre, usado pela agenda, alertas, relatórios e g
 A tarefa guarda a coluna em `visitas.etapa`. Sem etapa (tarefa nova, gerada automaticamente ou concluída pela
 lista) ela fica na coluna de *entrada* do tipo correspondente. Pelo quadro qualquer tarefa vai para qualquer coluna:
 reabrir uma realizada tira a data da realização e recalcula a última visita do cliente (a mudança fica no histórico).
-Continua: tarefa com data futura não pode ser concluída e só visita presencial atualiza a última visita.
+Concluir vale o momento real do clique (também antes da data agendada); só visita presencial atualiza a última visita.
 As colunas ficam em configuracoes_sistema (chave quadro_tarefas); o histórico, em visitas_historico.
 """
 from __future__ import annotations
@@ -244,10 +244,8 @@ def atualizar(db, visita_id: int, body, usuario=None):
             raise QuadroErro("Esta coluna não existe mais. Atualize a tela.", {"etapa": "Coluna inexistente."},
                              status=409)
         body["status"] = _status_para(cfg, col, antes["status"])
-        if body["status"] == "realizada" and antes["status"] != "realizada" and antes["data"] > visitas.hoje().isoformat():
-            raise QuadroErro("Uma tarefa com data futura não pode ser concluída.",
-                             {"status": "Uma tarefa com data futura não pode estar realizada."}, status=409)
-    visitas.atualizar(db, visita_id, body, reabrir=col is not None, atual=antes)
+        # concluir antes da data agendada é permitido: vale o momento real da finalização (visitas.atualizar)
+    visitas.atualizar(db, visita_id, body, reabrir=col is not None, atual=antes, usuario=usuario)
     depois = visitas.get(db, visita_id)
     if col is not None:
         nova_etapa = col["id"]
@@ -276,7 +274,7 @@ def criar(db, body, usuario=None) -> int:
         raise QuadroErro("Esta coluna não existe mais. Atualize a tela.", {"etapa": "Coluna inexistente."})
     if col:
         body["status"] = STATUS_DO_TIPO[col["tipo"]] if col["tipo"] != "cancelada" else "cancelada"
-    novo = visitas.criar(db, body)
+    novo = visitas.criar(db, body, usuario=usuario)
     if col:
         db.execute("UPDATE visitas SET etapa = %s WHERE id = %s", (col["id"], novo))
     return novo

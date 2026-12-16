@@ -946,7 +946,7 @@ def visitas_create():
     db = get_db()
     try:
         corpo = request.get_json(silent=True)
-        novo = quadro.criar(db, corpo, g.get("usuario_email"))
+        novo = quadro.criar(db, corpo, _usuario())
         visitas.sincronizar(db, [int(corpo["cliente_id"])])   # tarefa manual no mês substitui a automática
         db.commit()
     except visitas.VisitaErro as exc:
@@ -976,7 +976,7 @@ def visitas_mover(visita_id: int):
 def _visita_atualizar(visita_id: int, body):
     db = get_db()
     try:
-        depois = quadro.atualizar(db, visita_id, body, g.get("usuario_email"))
+        depois = quadro.atualizar(db, visita_id, body, _usuario())
         sync = visitas.sincronizar(db, [depois["cliente_id"]])
         db.commit()
     except visitas.VisitaErro as exc:
@@ -1013,7 +1013,7 @@ def quadro_config_get():
 def quadro_config_put():
     db = get_db()
     try:
-        d = quadro.salvar(db, request.get_json(silent=True), g.get("usuario_email"))
+        d = quadro.salvar(db, request.get_json(silent=True), _usuario())
         db.commit()
     except visitas.VisitaErro as exc:
         db.rollback()

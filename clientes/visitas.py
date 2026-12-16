@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from .classification import LABELS
 from .repository import _json_obj, latest_month, now
@@ -69,9 +69,28 @@ class VisitaErro(Exception):
         self.status = status
 
 
+FUSO_BRASILIA = timezone(timedelta(hours=-3))      # sem horário de verão desde 2019
+
+
+def agora() -> datetime:
+    """Momento atual no horário de Brasília. O Worker roda em UTC: date.today() lá vira o dia seguinte às 21h."""
+    return datetime.now(FUSO_BRASILIA)
+
+
 def hoje() -> date:
-    """Data de hoje (função separada para os testes poderem fixar o dia)."""
-    return date.today()
+    """Data de hoje no horário de Brasília (função separada para os testes poderem fixar o dia)."""
+    return agora().date()
+
+
+def momento_finalizacao() -> tuple[str, str]:
+    """(finalizada_em, data da realização): o instante real do clique, gerado no servidor.
+
+    A data vem de hoje() para continuar coerente com os testes que fixam o dia."""
+    t = agora()
+    d = hoje()
+    if t.date() != d:                                  # dia fixado (testes): mantém o horário, troca a data
+        t = t.replace(year=d.year, month=d.month, day=d.day)
+    return t.isoformat(timespec="seconds"), d.isoformat()
 
 
 def somar_meses(d: date, meses: int) -> date:
@@ -269,6 +288,7 @@ def _serialize(r, curvas: dict, ref: date, tipos: dict) -> dict:
     d = {k: r[k] for k in ("id", "cliente_id", "data", "hora", "vendedor", "observacoes", "status", "origem",
                            "realizada_em", "curva", "tipo", "competencia", "ajustada", "codigo", "cliente_nome",
                            "regiao1", "criado_em", "atualizado_em")}
+    d["finalizada_em"], d["finalizada_por"] = r.get("finalizada_em"), r.get("finalizada_por")
     d["status_rotulo"] = STATUS.get(r["status"], r["status"])
     d["origem_rotulo"] = ORIGENS.get(r["origem"], r["origem"])
     d["tipo_rotulo"] = tipos.get(r["tipo"], {}).get("rotulo", r["tipo"])
@@ -422,11 +442,9 @@ def _limpar(body: dict, parcial: bool) -> tuple[dict, dict]:
     return v, erros
 
 
-def _data_realizacao(valores: dict, data_visita: str) -> str:
-    """Data registrada automaticamente ao concluir: a data da tarefa (se já passou) ou hoje."""
-    if valores.get("realizada_em"):
-        return valores["realizada_em"]
-    return min(data_visita, hoje().isoformat())
+def _data_realizacao(valores: dict, dia_finalizacao: str) -> str:
+    """Data da realização: a informada no diálogo ou o dia REAL da finalização (nunca a data agendada)."""
+    return valores.get("realizada_em") or dia_finalizacao
 
 
 def _atualizar_ultima(db, cliente_id: int) -> None:
@@ -435,7 +453,7 @@ def _atualizar_ultima(db, cliente_id: int) -> None:
                (cliente_id, TIPO_VISITA, cliente_id))
 
 
-def criar(db, body: dict) -> int:
+def criar(db, body: dict, usuario: str | None = None) -> int:
     if not isinstance(body, dict):
         raise VisitaErro("Dados inválidos.")
     v, erros = _limpar(body, parcial=False)
@@ -450,19 +468,25 @@ def criar(db, body: dict) -> int:
         erros["status"] = "Uma tarefa com data futura não pode estar realizada."
     if erros:
         raise VisitaErro("Corrija os campos destacados.", erros)
-    realizada_em = _data_realizacao(v, v["data"]) if v["status"] == "realizada" else None
+    finalizada_em = finalizada_por = realizada_em = None
+    if v["status"] == "realizada":
+        # registrar uma visita que JÁ aconteceu (criada como realizada, data passada): a realização é a data dela;
+        # finalizada_em/por guardam quando e quem registrou
+        finalizada_em, dia = momento_finalizacao()
+        realizada_em, finalizada_por = v.get("realizada_em") or min(v["data"], dia), usuario
     stamp = now()
     novo = db.execute(
         "INSERT INTO visitas (cliente_id, data, hora, vendedor, observacoes, status, origem, tipo, realizada_em, "
-        "criado_em, atualizado_em) VALUES (%s, %s, %s, %s, %s, %s, 'manual', %s, %s, %s, %s) RETURNING id",
+        "finalizada_em, finalizada_por, criado_em, atualizado_em) "
+        "VALUES (%s, %s, %s, %s, %s, %s, 'manual', %s, %s, %s, %s, %s, %s) RETURNING id",
         (cliente_id, v["data"], v["hora"], v["vendedor"], v["observacoes"], v["status"], v["tipo"], realizada_em,
-         stamp, stamp)).fetchone()[0]
+         finalizada_em, finalizada_por, stamp, stamp)).fetchone()[0]
     if realizada_em and v["tipo"] == TIPO_VISITA:
         _atualizar_ultima(db, cliente_id)
     return novo
 
 
-def atualizar(db, visita_id: int, body: dict, reabrir: bool = False, atual=None) -> None:
+def atualizar(db, visita_id: int, body: dict, reabrir: bool = False, atual=None, usuario: str | None = None) -> None:
     """`reabrir`: só pelo quadro (Kanban) — a tarefa realizada pode voltar para uma etapa em aberto/cancelada.
     A data da realização sai da tarefa, a última visita do cliente é recalculada pelas visitas que continuam
     realizadas e a mudança fica registrada em visitas_historico (data e usuário)."""
@@ -483,15 +507,23 @@ def atualizar(db, visita_id: int, body: dict, reabrir: bool = False, atual=None)
     if erros:
         raise VisitaErro("Corrija os campos destacados.", erros)
     novo = {k: v.get(k, atual[k]) for k in ("data", "hora", "vendedor", "observacoes", "status", "tipo")}
-    # concluir antes da data agendada é permitido (foi feita antes): a data da realização nunca é futura
+    # finalizar antes, no dia ou depois da data agendada: vale o momento REAL (servidor); data/hora agendadas ficam
     concluiu = atual["status"] != "realizada" and novo["status"] == "realizada"
-    realizada_em = _data_realizacao(v, novo["data"]) if concluiu else (None if reaberta else atual["realizada_em"])
+    if concluiu:
+        finalizada_em, dia = momento_finalizacao()
+        realizada_em, finalizada_por = _data_realizacao(v, dia), usuario
+    elif reaberta:
+        realizada_em = finalizada_em = finalizada_por = None
+    else:
+        realizada_em, finalizada_em, finalizada_por = (atual["realizada_em"], atual.get("finalizada_em"),
+                                                       atual.get("finalizada_por"))
     ajustada = bool(atual["ajustada"]) or (atual["origem"] == "automatica"
                                            and any(novo[k] != atual[k] for k in ("data", "hora", "vendedor", "tipo")))
     db.execute("UPDATE visitas SET data = %s, hora = %s, vendedor = %s, observacoes = %s, status = %s, tipo = %s, "
-               "ajustada = %s, realizada_em = %s, atualizado_em = %s WHERE id = %s",
+               "ajustada = %s, realizada_em = %s, finalizada_em = %s, finalizada_por = %s, atualizado_em = %s "
+               "WHERE id = %s",
                (novo["data"], novo["hora"], novo["vendedor"], novo["observacoes"], novo["status"], novo["tipo"],
-                ajustada, realizada_em, now(), visita_id))
+                ajustada, realizada_em, finalizada_em, finalizada_por, now(), visita_id))
     if (concluiu or reaberta) and novo["tipo"] == TIPO_VISITA:
         _atualizar_ultima(db, atual["cliente_id"])
 

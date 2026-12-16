@@ -740,3 +740,24 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .vis-endereco > span { flex: 1 1 220px; overflow-wrap: anywhere; }
 .cal-tabela .btn-waze, .cal-tabela .aviso-endereco { margin-top: 6px; }
 @media (max-width: 760px) { .vis-endereco .btn-waze { flex: 1 1 100%; min-height: 44px; } }
+
+/* ---------- painel da tarefa no calendário (clique no chip): detalhes + Finalizar ---------- */
+.tarefa-painel { position: fixed; z-index: 60; width: 300px; max-width: calc(100vw - 16px); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-md); padding: 12px 14px; font-size: 13px; }
+.tarefa-painel.tp-baixo { left: 8px !important; right: 8px; bottom: 8px; top: auto !important; width: auto; max-width: none; }
+.tp-cab { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.tp-tipo { font-weight: 600; flex: 1; min-width: 0; }
+.tp-fechar { border: 0; background: none; font-size: 20px; line-height: 1; color: var(--muted); cursor: pointer; padding: 2px 6px; }
+.tp-fechar:hover { color: var(--text); }
+.tp-info { display: grid; grid-template-columns: 18px 1fr; gap: 6px 8px; margin: 0; align-items: start; }
+.tp-info dt { color: var(--muted); display: flex; padding-top: 1px; }
+.tp-info dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.tp-info a { color: var(--primary); font-weight: 600; }
+.tp-end { color: var(--muted); }
+.tp-fim { margin: 10px 0 0; padding: 6px 8px; background: var(--surface-2); border-radius: 6px; display: flex; gap: 6px; align-items: flex-start; }
+.tp-obs { margin: 8px 0 0; color: var(--muted); white-space: pre-line; }
+.tp-acoes { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 12px; }
+.tp-waze { margin-top: 6px; }
+.tp-erro:empty { display: none; }
+.tp-erro { margin: 8px 0 0; }
+@media (pointer: coarse) { .tp-acoes .btn { min-height: 40px; } .tp-fechar { min-width: 40px; min-height: 40px; } }

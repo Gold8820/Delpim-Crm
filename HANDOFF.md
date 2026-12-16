@@ -22,6 +22,18 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 
 ## 4. ESTADO ATUAL
 
+### Rodada 31 — Finalizar tarefas pelo calendário (horário real)
+- Clique na tarefa no mês do calendário: painel pequeno (cliente, data/hora agendadas, responsável, endereço + Waze,
+  Editar, FINALIZAR). Editar abre o diálogo de sempre. No celular o painel fica embaixo da tela.
+- visitas.finalizada_em (TEXT ISO com fuso, ex. 2026-12-16T14:35:12-03:00) e finalizada_por (e-mail do login):
+  gerados no servidor (visitas.momento_finalizacao) — o navegador não manda horário. Supabase: migração 6f aplicada
+  (só ADD COLUMN; tarefas antigas ficam com NULL e o painel mostra a data da realização).
+- Finalizar vale antes, no dia ou depois da data agendada (o quadro também deixou de recusar tarefa futura). A data e
+  a hora agendadas nunca mudam. realizada_em (e a última visita do cliente) = dia REAL da finalização, salvo se a
+  pessoa informar outra data no diálogo. Criar uma tarefa já como realizada (registro de visita passada) continua
+  usando a data da tarefa. Reabrir pelo quadro limpa finalizada_em/por.
+- visitas.hoje()/agora() no horário de Brasília (UTC-3 fixo): no Worker (UTC) date.today() virava o dia seguinte às 21h.
+
 ### Rodada 30 — Auditoria de desempenho (salvar tarefas, consultas por requisição)
 - Causa principal: cada consulta SQL é uma ida e volta Worker→Hyperdrive→Supabase (us-east-2). Salvar uma tarefa
   fazia 28 consultas (mover no quadro: 30), lendo a mesma tarefa 7× e a mesma configuração 7×, e devolvia o histórico

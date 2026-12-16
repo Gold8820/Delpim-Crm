@@ -169,6 +169,10 @@
     $("#cal-titulo").textContent = titulo();
     $$(".cal-vistas .tab[data-vista]").forEach((t) => { const on = t.dataset.vista === cal.vista; t.classList.toggle("active", on); t.setAttribute("aria-selected", on); });
     $("#cal-corpo").innerHTML = cal.vista === "dia" ? htmlDia() : htmlMes();
+    if (painel.v) {                 // painel aberto: segue o chip redesenhado da mesma tarefa
+      const a = $(`#cal-corpo [data-visita="${painel.v.id}"]`);
+      if (a) { painel.ancora = a; posicionarPainel(); } else if (!painel.finalizou) fecharPainel();
+    }
   }
 
   function porDia() {
@@ -976,9 +980,120 @@
     const add = e.target.closest("[data-add]");
     if (add) { e.stopPropagation(); abrirVisita({ data: add.dataset.add }); return; }
     const vis = e.target.closest("[data-visita]");
-    if (vis) { e.stopPropagation(); editarVisita(+vis.dataset.visita); return; }
+    if (vis) {
+      e.stopPropagation();
+      const v = cal.visitas.find((x) => x.id === +vis.dataset.visita) || cal.lista.find((x) => x.id === +vis.dataset.visita);
+      if (v && vis.matches(".cal-chip, tr")) abrirPainel(v, vis); else editarVisita(+vis.dataset.visita);
+      return;
+    }
     const dia = e.target.closest("[data-ver-dia], [data-dia]");
     if (dia) { cal.dia = dia.dataset.verDia || dia.dataset.dia; cal.vista = "dia"; carregarVisitas(); }
+  }
+
+  /* --------------------------------------------------------------- painel da tarefa (calendário)
+     Clique na tarefa: painel pequeno ao lado, com cliente, data/horário agendados, responsável e FINALIZAR.
+     Finalizar grava o momento REAL do clique, gerado no servidor (finalizada_em/finalizada_por); a data agendada
+     não muda. "Editar" abre o diálogo completo de sempre. */
+  const painel = { el: null, v: null, ancora: null, finalizou: false };
+  window.addEventListener("hashchange", () => fecharPainel());
+
+  const momentoBR = (s) => (s && s.length >= 16 ? `${dataBR(s.slice(0, 10))} às ${s.slice(11, 16)}` : "");
+
+  function fecharPainel() {
+    if (painel.el) painel.el.remove();
+    painel.el = painel.v = painel.ancora = null; painel.finalizou = false;
+    document.removeEventListener("pointerdown", foraDoPainel, true);
+    document.removeEventListener("keydown", escPainel, true);
+    window.removeEventListener("resize", fecharPainel);
+  }
+  function foraDoPainel(e) { if (painel.el && !painel.el.contains(e.target) && !(painel.ancora && painel.ancora.contains(e.target))) fecharPainel(); }
+  function escPainel(e) { if (e.key === "Escape") fecharPainel(); }
+
+  function htmlPainel(v) {
+    const fin = v.status === "realizada";
+    const quando = fin ? (v.finalizada_em
+      ? `Finalizada em <b>${esc(momentoBR(v.finalizada_em))}</b>${v.finalizada_por ? ` por ${esc(v.finalizada_por)}` : ""}`
+      : `Finalizada em <b>${esc(dataBR(v.realizada_em))}</b>`) : "";
+    const end = v.tipo === "presencial" && v.endereco;
+    return `<div class="tp-cab"><span class="tp-tipo">${tipoTag(v)} ${esc(v.tipo_rotulo || rotuloTipo(v.tipo))}</span>
+        ${statusPill(v)}<button type="button" class="tp-fechar" data-tp-fechar aria-label="Fechar">×</button></div>
+      <dl class="tp-info">
+        <dt>${ICO.cal}<span class="sr-only">Agendada para</span></dt><dd>${esc(dataBR(v.data))}${v.hora ? ` às ${esc(v.hora)}` : " (sem horário)"}</dd>
+        <dt><span aria-hidden="true">▦</span><span class="sr-only">Cliente</span></dt><dd><a href="#cliente/${v.cliente_id}" data-tp-cliente>${esc(v.cliente_nome)}</a></dd>
+        <dt>${ICO.user}<span class="sr-only">Responsável</span></dt><dd>${esc(v.vendedor || "Sem responsável")}</dd>
+        ${end ? `<dt>${ICO.nav}<span class="sr-only">Endereço</span></dt><dd class="tp-end">${esc(v.endereco.texto || "Sem endereço no cadastro")}
+          ${v.status === "agendada" ? `<div class="tp-waze">${wazeBotao(v)}</div>` : ""}</dd>` : ""}
+      </dl>
+      ${quando ? `<p class="tp-fim">${ICO.check}<span>${quando}</span></p>` : ""}
+      ${v.observacoes ? `<p class="tp-obs">${esc(v.observacoes)}</p>` : ""}
+      <div class="tp-acoes">
+        <button type="button" class="btn btn-sm" data-tp-editar>${fin ? "Ver detalhes" : "Editar"}</button>
+        ${v.status === "agendada" ? `<button type="button" class="btn btn-primary btn-sm" data-tp-finalizar>Finalizar</button>` : ""}
+      </div>
+      <p class="err tp-erro" role="alert"></p>`;
+  }
+
+  function posicionarPainel() {
+    const el = painel.el, a = painel.ancora;
+    if (!el) return;
+    if (window.innerWidth < 600 || !a || !a.isConnected) { el.classList.add("tp-baixo"); el.style.left = el.style.top = ""; return; }
+    el.classList.remove("tp-baixo");
+    const r = a.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight, m = 8;
+    let x = r.right + m;
+    if (x + w > window.innerWidth - m) x = r.left - w - m;             // sem espaço à direita: à esquerda
+    if (x < m) x = Math.min(Math.max(m, r.left), window.innerWidth - w - m);
+    let y = r.top;
+    if (y + h > window.innerHeight - m) y = Math.max(m, window.innerHeight - h - m);
+    el.style.left = `${Math.round(x)}px`; el.style.top = `${Math.round(y)}px`;
+  }
+
+  function abrirPainel(v, ancora) {
+    if (painel.v && painel.v.id === v.id && painel.el) { fecharPainel(); return; }
+    fecharPainel();
+    const el = document.createElement("div");
+    el.className = "tarefa-painel"; el.setAttribute("role", "dialog"); el.setAttribute("aria-label", `Tarefa: ${v.cliente_nome}`);
+    Object.assign(painel, { el, v, ancora });
+    el.innerHTML = htmlPainel(v);
+    document.body.appendChild(el);
+    posicionarPainel();
+    el.addEventListener("click", onPainel);
+    document.addEventListener("pointerdown", foraDoPainel, true);
+    document.addEventListener("keydown", escPainel, true);
+    window.addEventListener("resize", fecharPainel);
+    (el.querySelector("[data-tp-finalizar]") || el.querySelector("[data-tp-fechar]")).focus();
+  }
+
+  async function onPainel(e) {
+    const v = painel.v;
+    if (!v) return;
+    if (e.target.closest("[data-tp-fechar]")) { fecharPainel(); return; }
+    if (e.target.closest("[data-tp-cliente], .btn-waze, .aviso-endereco")) { setTimeout(fecharPainel, 0); return; }
+    if (e.target.closest("[data-tp-editar]")) { fecharPainel(); editarVisita(v.id, null, v); return; }
+    const btn = e.target.closest("[data-tp-finalizar]");
+    if (!btn || btn.disabled) return;
+    btn.disabled = true; btn.textContent = "Finalizando…";
+    painel.el.querySelector(".tp-erro").textContent = "";
+    try {
+      // o horário NÃO vai do navegador: o servidor grava o instante em que recebe o pedido
+      const d = await api(`/api/visitas/${v.id}`, { method: "PUT", json: { status: "realizada" } });
+      const nova = d.visita;
+      vencerCache((u) => u.startsWith("/api/visitas") || u.startsWith("/api/inicio") || u.startsWith("/api/painel"));
+      for (const lista of [cal.visitas, cal.lista]) { const i = lista.findIndex((x) => x.id === nova.id); if (i >= 0) lista[i] = { ...lista[i], ...nova }; }
+      toast(`${nova.tipo === "presencial" ? "Visita" : "Tarefa"} finalizada em ${momentoBR(nova.finalizada_em) || dataBR(nova.realizada_em)}.`
+        + (nova.tipo === "presencial" ? " Última visita do cliente atualizada." : ""));
+      if (painel.v && painel.v.id === nova.id) {             // painel ainda aberto: mostra como ficou gravado
+        painel.v = { ...v, ...nova };
+        painel.el.innerHTML = htmlPainel(painel.v);
+      }
+      if (painel.v && painel.v.id === nova.id) painel.finalizou = true;   // filtro Agendada: o chip some, o painel fica
+      renderCorpo();
+      carregarVisitas();          // confere com o banco (filtro Agendada: a tarefa sai; Realizada: entra)
+    } catch (err) {
+      if (painel.el && painel.v && painel.v.id === v.id) {
+        painel.el.querySelector(".tp-erro").textContent = err.message;
+        btn.disabled = false; btn.textContent = "Finalizar";
+      } else toast(`A tarefa não foi finalizada: ${err.message}`, "error");
+    }
   }
 
   /* --------------------------------------------------------------- alertas */

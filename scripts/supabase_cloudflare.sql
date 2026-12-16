@@ -195,6 +195,11 @@ BEGIN
     END IF;
 END $$;
 
+-- 6f) Finalização de tarefas (rodada 31). Só adições: momento real da finalização (horário do servidor, com fuso)
+--     e o usuário que finalizou. A data agendada (data/hora) nunca é alterada ao finalizar.
+ALTER TABLE public.visitas ADD COLUMN IF NOT EXISTS finalizada_em TEXT;
+ALTER TABLE public.visitas ADD COLUMN IF NOT EXISTS finalizada_por TEXT;
+
 -- 6e) Google Agenda (rodada 29). Só adições: contas Google por usuário (tokens cifrados pelo Worker com
 --     GOOGLE_TOKEN_KEY; o banco guarda só o texto cifrado) e o controle de sincronização das tarefas.
 CREATE TABLE IF NOT EXISTS public.google_contas (
