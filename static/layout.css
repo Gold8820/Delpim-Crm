@@ -767,3 +767,47 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
   font-weight: 600; cursor: pointer; text-align: left; }
 .cal-mais:hover { text-decoration: underline; }
 @media (max-width: 640px) { .cal-mais { font-size: 11px; padding: 0 2px; line-height: 1.3; } }
+
+/* =====================================================================================================
+   Rodada 33 — Negócios (funil) separado de Tarefas (lista + calendário)
+   ===================================================================================================== */
+.vista-tarefas { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.vista-tarefas .chip { text-decoration: none; display: inline-flex; align-items: center; border-right: 1px solid var(--border); }
+.tk-busca { flex: 1 1 260px; min-width: 180px; max-width: 420px; }
+.tk-etapas { margin: 0 0 12px; }
+.tk-etapas .chips { display: flex; flex-wrap: wrap; gap: 6px; border: 0; }
+.tk-etapas .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 999px; }
+.tk-etapas .chip.ativo { border-color: var(--primary); }
+.tk-mover select { min-height: 32px; padding: 3px 6px; font-size: 12.5px; width: auto; max-width: 170px; }
+.etapas-cfg { display: flex; flex-wrap: wrap; gap: 8px; }
+.ng-kpis .kpi { cursor: default; }
+.ng-kpis .kpi:hover { box-shadow: none; }
+.kpi-sub { font-size: 12px; font-variant-numeric: tabular-nums; }
+.ng-kanban { grid-auto-columns: minmax(200px, 1fr); }
+.ng-col-valor { padding: 6px 12px 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+.ng-titulo { font-weight: 650; overflow-wrap: anywhere; }
+.ng-empresa { font-weight: 500; font-size: 12.5px; }
+.ng-empresa a { color: inherit; text-decoration: none; } .ng-empresa a:hover { color: var(--primary); text-decoration: underline; }
+.ng-valor { font-weight: 650; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .tk-etapas .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; }
+  .tk-etapas .chip { flex: none; }
+  .tk-busca { max-width: none; flex-basis: 100%; }
+  .ng-col-valor { display: none; }
+  .vista-tarefas .chip { min-height: 36px; }
+}
+.linha-clicavel { cursor: pointer; } .linha-clicavel:hover td { background: var(--surface-2); }
+.pf-ng-novo { margin-left: auto; }
+/* 8 itens no menu (Negócios entrou): em telas médias o nome do sistema sai e os itens ficam mais juntos;
+   abaixo de 960 px, só os ícones (o nome continua disponível para leitores de tela e na dica). */
+@media (max-width: 1240px) {
+  .appbar { gap: 12px; }
+  .appbar .brand-text { display: none; }
+  .topnav .nav-item { padding: 0 8px; gap: 5px; }
+}
+@media (max-width: 960px) {
+  .topnav .nav-item span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .topnav .nav-item { padding: 0 10px; }
+}
+.tarefa-acoes { flex-wrap: wrap; align-items: center; }
+.tarefa-acoes > * { min-width: 0; }

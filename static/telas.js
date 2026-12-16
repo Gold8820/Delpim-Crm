@@ -183,6 +183,9 @@
           ${campo("Escritório de contabilidade", c.escritorio_contabil)}${campo("Região 1 (zona)", c.regiao1)}${campo("Região 2", c.regiao2)}</dl>
           <h3 class="sub">Valores mensais</h3>${valores}</section>
         <section class="bloco bloco-largo"><header class="bloco-cab"><h2>Contratos</h2><span class="muted">${n((c.contratos || []).length)}</span></header>${contratos}</section>
+        <section class="bloco bloco-largo"><header class="bloco-cab"><h2>Negócios</h2><span class="muted" id="pf-ng-n"></span>
+          <button type="button" class="btn btn-sm pf-ng-novo" data-perfil="negocio">+ Novo negócio</button></header>
+          <div id="pf-ng-corpo"><p class="muted vazio">Carregando oportunidades…</p></div></section>
         <section class="bloco bloco-largo"><header class="bloco-cab"><h2>Próximas visitas e tarefas</h2><span class="muted">${n(agendadas.length)}</span></header>
           ${tabTarefas(agendadas, true, "Nenhuma tarefa agendada.")}
           <h3 class="sub">Frequência pela tabela de curvas e regiões</h3>${regras}</section>
@@ -191,7 +194,34 @@
         <section class="bloco bloco-largo"><header class="bloco-cab"><h2>Observações</h2></header>
           ${c.observacoes ? `<p class="obs-texto">${esc(c.observacoes)}</p>` : `<p class="muted vazio">Sem observações. Use "Editar" para incluir.</p>`}</section>
       </div>`;
+    negociosDoCliente(c.id);
   }
+
+  /* Oportunidades (Negócios) do cliente: seção carregada à parte, sem atrasar o perfil. */
+  async function negociosDoCliente(id) {
+    const box = $("#pf-ng-corpo");
+    if (!box) return;
+    try {
+      await carregarSecao(`/api/negocios?cliente_id=${id}`, (d) => {
+        if (!perfilAtual || perfilAtual.id !== id || !$("#pf-ng-corpo")) return;
+        const itens = d.colunas.flatMap((col) => col.negocios);
+        $("#pf-ng-n").textContent = n(d.indicadores.total);
+        $("#pf-ng-corpo").innerHTML = itens.length
+          ? `<div class="tabela-rolagem"><table class="tabela-compacta"><thead><tr><th>Oportunidade</th><th>Etapa</th><th class="num">Valor estimado</th><th>Previsão</th><th>Responsável</th></tr></thead><tbody>
+            ${itens.map((x) => `<tr class="linha-clicavel" data-negocio="${x.id}" tabindex="0" title="Ver detalhes"><td><b>${esc(x.titulo)}</b>${x.contato ? ` <span class="muted">· ${esc(x.contato)}</span>` : ""}</td>
+              <td><span class="kb-etapa"><i class="kb-cor cor-${esc(x.etapa_cor)}"></i>${esc(x.etapa_nome)}</span></td>
+              <td class="num">${x.valor_centavos != null ? brl(x.valor_centavos) : "—"}</td>
+              <td>${x.previsao_fechamento ? esc(dataBR(x.previsao_fechamento)) : "—"}${x.atrasado ? ` <span class="vis-status st-atrasada">vencida</span>` : ""}</td>
+              <td>${esc(x.vendedor || "—")}</td></tr>`).join("")}</tbody></table></div>`
+          : `<p class="muted vazio">Nenhuma oportunidade para este cliente.</p>`;
+      }, { fresco: 15000, box, chave: "perfil-negocios" });
+    } catch (err) {
+      if ($("#pf-ng-corpo")) $("#pf-ng-corpo").innerHTML = `<p class="muted vazio">Não foi possível carregar os negócios: ${esc(err.message)}</p>`;
+    }
+  }
+  document.addEventListener("negocio-salvo", () => {
+    if (perfilAtual && !$("#view-profile").hidden) negociosDoCliente(perfilAtual.id);
+  });
 
   function onPerfil(e) {
     const c = perfilAtual;
@@ -206,8 +236,11 @@
       window.agenda.editarVisita(v.id, recarregar, v);
       return;
     }
+    const ng = e.target.closest("[data-negocio]");
+    if (ng) { window.negocios.editar(+ng.dataset.negocio); return; }
     const b = e.target.closest("[data-perfil]");
     if (!b) return;
+    if (b.dataset.perfil === "negocio") window.negocios.novo({ cliente: { id: c.id, nome: c.nome, codigo: c.codigo }, vendedor: c.vendedor || "" });
     if (b.dataset.perfil === "editar") openClientForm(c.id);
     if (b.dataset.perfil === "excluir") askDelete(c.id, null, { nome: c.nome, codigo: c.codigo });
     if (b.dataset.perfil === "agendar") {

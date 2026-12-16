@@ -28,8 +28,8 @@
     vendedor: "", status: "", tipo: "", alertaAberto: null, urlAtual: "",
   };
   // tela Tarefas (aba própria): filtros e página atual
-  const tk = { situacao: "todas", periodo: "todas", de: "", ate: "", pagina: 1, vendedor: "", tipo: "",
-    lista: [], total: 0, urlAtual: "", hoje: null, vista: "quadro" };   // vista: lista | quadro (Kanban)
+  const tk = { periodo: "todas", de: "", ate: "", pagina: 1, vendedor: "", tipo: "", etapa: "", q: "",
+    etapas: [], lista: [], total: 0, urlAtual: "", hoje: null };
   const POR_PAGINA = 30;
   const ICO_NAV = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8-8-2z"/></svg>';
   const ICO = {"nav": ICO_NAV, "cal": "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M16 2v4M8 2v4M3 10h18\"/></svg>", "user": "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M4 21v-1a6 6 0 0112 0v1\"/></svg>", "check": "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 6L9 17l-5-5\"/></svg>"};
@@ -105,7 +105,6 @@
           <div class="tabs cal-vistas" role="tablist">
             <button type="button" class="tab" data-vista="mes" role="tab">Mês</button>
             <button type="button" class="tab" data-vista="dia" role="tab">Dia</button>
-            <a class="tab" href="#tarefas">Lista de tarefas</a>
           </div>
           <div class="cal-filtros">
             <select id="cal-tipo" aria-label="Filtrar por tipo de tarefa"><option value="">Todos os tipos</option>
@@ -322,9 +321,24 @@
       </div></article>`;
   }
 
-  /* --------------------------------------------------------------- tela Tarefas */
+  /* --------------------------------------------------------------- tela Tarefas (lista)
+     Agenda de trabalho em lista: etapas (Pendente, Em andamento, Em tratamento, Realizada, Não realizada, Cancelada —
+     personalizáveis), pesquisa, filtros por responsável, tipo e período. A mesma tarefa aparece no Calendário
+     (mesmos registros, mesma API). O funil comercial com cartões arrastáveis fica em Negócios. */
   const PERIODOS = [["todas", "Qualquer data"], ["hoje", "Hoje"], ["7", "Próximos 7 dias"], ["30", "Próximos 30 dias"],
     ["mes", "Este mês"], ["atrasadas", "Atrasadas"], ["personalizado", "Personalizado"]];
+  const FRESCO_TAREFAS = 60000;   // dados das tarefas valem 60 s; gravações feitas aqui já atualizam na hora
+  const quadro = { cfg: null };   // etapas das tarefas (lista de seleção do diálogo e da lista)
+
+  async function garantirQuadroCfg(forcar = false) {
+    try { quadro.cfg = await api("/api/configuracoes/quadro", forcar ? {} : { cache: 60000 }); }
+    catch (err) { if (!quadro.cfg) throw err; }
+    return quadro.cfg;
+  }
+
+  const etapaPill = (v) => (v.etapa_nome
+    ? `<span class="kb-etapa"><i class="kb-cor cor-${esc(v.etapa_cor || "cinza")}"></i>${esc(v.etapa_nome)}</span>${v.atrasada ? ` <span class="vis-status st-atrasada">Atrasada</span>` : ""}`
+    : statusPill(v));
 
   function periodoTarefas() {
     const h = tk.hoje ? deIso(tk.hoje) : new Date();
@@ -341,6 +355,8 @@
     const qs = new URLSearchParams();
     if (tk.vendedor) qs.set("vendedor", tk.vendedor);
     if (tk.tipo) qs.set("tipo", tk.tipo);
+    if (tk.etapa) qs.set("etapa", tk.etapa);
+    if (tk.q) qs.set("q", tk.q);
     if (tk.periodo === "atrasadas") qs.set("status", "atrasada");
     else {
       const [de, ate] = periodoTarefas();
@@ -352,8 +368,7 @@
   }
 
   function abrirTarefas(params = {}) {
-    // todas as situações juntas (quadro com o fluxo completo): o parâmetro "situacao" dos atalhos é ignorado
-    const chaves = ["periodo", "tipo", "vendedor"].filter((k) => params[k] !== undefined);
+    const chaves = ["periodo", "tipo", "vendedor", "etapa", "q"].filter((k) => params[k] !== undefined);
     if (chaves.length) {                     // atalho do Início: aplica os filtros e limpa o endereço
       for (const k of chaves) tk[k] = params[k];
       tk.pagina = 1;
@@ -361,26 +376,30 @@
     }
     if (!$("#tk-corpo")) {
       const box = $("#tarefas-tela");
-      box.innerHTML = `<div class="barra-filtros" id="tk-filtros"></div><div id="tk-corpo" class="tk-corpo"></div>`;
+      box.innerHTML = `<div class="barra-filtros" id="tk-filtros"></div><div id="tk-etapas" class="tk-etapas"></div><div id="tk-corpo" class="tk-corpo"></div>`;
       box.addEventListener("click", onTarefas);
       box.addEventListener("change", onFiltroTarefas);
-      box.addEventListener("keydown", (e) => {
-        const card = e.target.closest(".kb-card");
-        if (card && e.key === "Enter" && !e.target.closest("select")) abrirCartao(+card.dataset.kb);
-      });
-      ligarArrasto(box);
-    }
-    limparArrasto();
-    renderFiltrosTarefas();
+      box.addEventListener("input", (e) => { if (e.target.id === "tk-busca") buscarTarefas(e.target.value); });
+      renderFiltrosTarefas();
+    } else if (chaves.length) renderFiltrosTarefas();
+    renderEtapasTarefas();
     carregarTarefas();
   }
+
+  const buscarTarefas = debounce((texto) => {
+    const q = texto.trim();
+    if (q === tk.q) return;
+    tk.q = q; tk.pagina = 1;
+    carregarTarefas();
+  }, 300);
 
   function renderFiltrosTarefas() {
     const f = tk;
     const ativos = [f.vendedor, f.tipo, f.periodo !== "todas"].filter(Boolean).length;   // celular: filtros recolhidos
-    const vis = (k, r) => `<button type="button" class="chip${f.vista === k ? " ativo" : ""}" data-vista-tk="${k}" aria-pressed="${f.vista === k}">${r}</button>`;
+    const busca = $("#tk-busca");
+    const foco = busca && document.activeElement === busca;
     $("#tk-filtros").innerHTML = `
-      <div class="chips" role="group" aria-label="Visualização">${vis("lista", "Lista")}${vis("quadro", "Quadro")}</div>
+      <input type="search" id="tk-busca" class="tk-busca" placeholder="Pesquisar cliente, responsável ou observação" value="${esc(f.q)}" aria-label="Pesquisar tarefas">
       <button type="button" class="btn btn-sm tk-filtros-btn" data-tk-filtros aria-expanded="${!!f.filtrosAbertos}">Filtros${ativos ? ` (${ativos})` : ""}</button>
       <div class="tk-mais${f.filtrosAbertos ? " aberto" : ""}">
       <label class="filter filter-inline"><span>Responsável</span><select id="tk-vendedor"><option value="">Todos</option>
@@ -392,36 +411,57 @@
       ${f.periodo === "personalizado" ? `<label class="filter filter-inline"><span>De</span><input type="date" id="tk-de" value="${esc(f.de)}"></label>
         <label class="filter filter-inline"><span>Até</span><input type="date" id="tk-ate" value="${esc(f.ate)}"></label>` : ""}
       </div>
-      ${f.vista === "quadro" ? `<button type="button" class="btn btn-sm tk-colunas" data-qc-abrir title="Adicionar, renomear, ordenar ou excluir colunas">Colunas do quadro</button>` : ""}`;
+      <button type="button" class="btn btn-sm tk-colunas" data-et-tarefas title="Adicionar, renomear, ordenar ou excluir etapas das tarefas">Etapas</button>`;
+    if (foco) { const b = $("#tk-busca"); b.focus(); b.setSelectionRange(b.value.length, b.value.length); }
+  }
+
+  /* Etapas como abas da lista (Todas + cada etapa configurada): a mesma lista, filtrada no banco. */
+  function renderEtapasTarefas() {
+    const cols = tk.etapas.length ? tk.etapas : ((quadro.cfg && quadro.cfg.colunas) || []);
+    const aba = (id, nome, cor) => `<button type="button" class="chip${tk.etapa === id ? " ativo" : ""}" data-tk-etapa="${esc(id)}" aria-pressed="${tk.etapa === id}">${cor ? `<i class="kb-cor cor-${esc(cor)}"></i>` : ""}${esc(nome)}</button>`;
+    $("#tk-etapas").innerHTML = `<div class="chips" role="group" aria-label="Etapa">${aba("", "Todas")}${cols.map((c) => aba(c.id, c.nome, c.cor)).join("")}</div>`;
   }
 
   async function carregarTarefas() {
-    if (tk.vista === "quadro") return carregarQuadro();
     const url = urlTarefas();
     tk.urlAtual = url;
     try {
       await carregarSecao(url, (d) => {
-        if (tk.urlAtual !== url || tk.vista !== "lista") return;   // resposta atrasada da outra visualização: ignora
+        if (tk.urlAtual !== url) return;            // filtro já mudou: resposta antiga não vale
         tk.hoje = d.hoje; tk.lista = d.visitas; tk.total = d.total || 0;
+        const novasEtapas = JSON.stringify(d.etapas || []) !== JSON.stringify(tk.etapas);
+        tk.etapas = d.etapas || [];
+        if (novasEtapas) renderEtapasTarefas();
+        if (tk.etapa && !tk.etapas.some((c) => c.id === tk.etapa)) { tk.etapa = ""; renderEtapasTarefas(); carregarTarefas(); return; }
         renderTarefas();
       }, { fresco: FRESCO_TAREFAS, box: $("#tk-corpo"), chave: "tarefas" });
-      preCarregar(urlQuadro());
     } catch (err) {
-      if (tk.urlAtual !== url || tk.vista !== "lista") return;
+      if (tk.urlAtual !== url) return;
       $("#tk-corpo").innerHTML = `<div class="notice erro">Não foi possível carregar as tarefas: ${esc(err.message)}
         <button type="button" class="btn btn-sm" data-tk-tentar>Tentar de novo</button></div>`;
     }
   }
 
+  const opcoesEtapa = (v) => tk.etapas.map((c) => `<option value="${esc(c.id)}"${c.id === v.etapa_id ? " selected" : ""}>${esc(c.nome)}</option>`).join("");
+
+  function cartaoTarefa(v) {
+    const html = cartao(v);
+    if (!tk.etapas.length) return html;
+    // troca de etapa direto na lista (sem abrir a tarefa); o status segue o tipo da etapa, como no diálogo
+    return html.replace('<div class="tarefa-acoes">', `<div class="tarefa-acoes"><label class="tk-mover"><span class="sr-only">Etapa</span>
+      <select data-mover="${v.id}" aria-label="Etapa da tarefa" title="Mudar a etapa">${opcoesEtapa(v)}</select></label>`);
+  }
+
   function renderTarefas() {
     const f = tk;
     const rot = (PERIODOS.find(([k]) => k === f.periodo) || [, ""])[1].toLowerCase();
-    $("#tk-sub").textContent = `${f.total.toLocaleString("pt-BR")} tarefa(s)${f.periodo === "atrasadas" ? " atrasadas" : ` · todas as etapas · ${rot}`}`;
+    const etapa = f.etapa ? (tk.etapas.find((c) => c.id === f.etapa) || {}).nome : "";
+    $("#tk-sub").textContent = `${f.total.toLocaleString("pt-BR")} tarefa(s)${etapa ? ` · ${etapa}` : " · todas as etapas"}${f.periodo === "atrasadas" ? " · atrasadas" : ` · ${rot}`}${f.q ? ` · “${f.q}”` : ""}`;
     if (!tk.lista.length) { $("#tk-corpo").innerHTML = `<p class="muted cal-vazio">Nenhuma tarefa com estes filtros.</p>`; return; }
     const ini = (f.pagina - 1) * POR_PAGINA + 1;
     const fim = Math.min(f.total, ini + tk.lista.length - 1);
     const paginas = Math.max(1, Math.ceil(f.total / POR_PAGINA));
-    $("#tk-corpo").innerHTML = `<div class="tarefas">${tk.lista.map(cartao).join("")}</div>
+    $("#tk-corpo").innerHTML = `<div class="tarefas">${tk.lista.map(cartaoTarefa).join("")}</div>
       <div class="tarefas-pag"><span class="muted">Mostrando ${ini}–${fim} de ${f.total.toLocaleString("pt-BR")}</span>
         <button type="button" class="btn btn-sm" data-tf-pag="-1"${f.pagina <= 1 ? " disabled" : ""}>Anterior</button>
         <span class="muted">Página ${f.pagina} de ${paginas}</span>
@@ -430,6 +470,7 @@
 
   function onFiltroTarefas(e) {
     const f = tk, id = e.target.id;
+    if (e.target.dataset.mover) { mudarEtapa(+e.target.dataset.mover, e.target.value, e.target); return; }
     if (id === "tk-periodo") {
       f.periodo = e.target.value;
       if (f.periodo === "personalizado" && !f.de) { [f.de, f.ate] = [iso(new Date()), iso(new Date(Date.now() + 30 * 864e5))]; }
@@ -438,524 +479,69 @@
     else if (id === "tk-ate") f.ate = e.target.value;
     else if (id === "tk-vendedor") f.vendedor = e.target.value;
     else if (id === "tk-tipo") f.tipo = e.target.value;
-    else if (e.target.dataset.mover) {          // telas pequenas: mudar a coluna pela lista de seleção
-      moverTarefa(+e.target.dataset.mover, e.target.value, e.target.closest(".kb-card"));
-      return;
-    } else return;
+    else return;
     f.pagina = 1;
     carregarTarefas();
   }
 
+  /* Muda a etapa pela lista: grava no banco (com histórico); se falhar, a seleção volta para a etapa gravada.
+     O cartão é trocado pelo que o servidor devolveu e a lista confere os filtros com o banco em seguida. */
+  async function mudarEtapa(id, destino, sel) {
+    const v = tk.lista.find((x) => x.id === id);
+    if (!v || v.etapa_id === destino) return;
+    const art = sel.closest(".tarefa");
+    art?.classList.add("salvando");
+    sel.disabled = true;
+    try {
+      const r = await api(`/api/visitas/${id}/mover`, { method: "POST", json: { etapa: destino } });
+      if (r.visita.status === "realizada" && v.status !== "realizada") {
+        toast(r.visita.tipo === "presencial" ? `Visita concluída em ${dataBR(r.visita.realizada_em)}. Última visita do cliente atualizada.`
+          : `Tarefa concluída em ${dataBR(r.visita.realizada_em)}.`);
+      } else toast(`Etapa alterada para ${r.visita.etapa_nome || destino}.`);
+      aplicarSalva(r.visita, v);
+    } catch (err) {
+      sel.value = v.etapa_id || "";
+      sel.disabled = false;
+      art?.classList.remove("salvando");
+      toast(`Não foi possível mudar a etapa: ${err.message}`, "error");
+    }
+  }
+
+  /* Tarefa gravada (diálogo, Finalizar ou troca de etapa): entra no lugar da antiga na lista e nas listas
+     guardadas; depois a tela confere com o banco (a tarefa pode ter saído dos filtros). */
+  function aplicarSalva(nova) {
+    try {
+      for (const [, e] of cacheApi) (e.data && e.data.visitas || []).forEach((x, i, l) => { if (x.id === nova.id) l[i] = nova; });
+      tk.lista = tk.lista.map((x) => (x.id === nova.id ? nova : x));
+      if ($("#tk-corpo") && !$("#view-tasks").hidden) renderTarefas();
+    } catch (err) { console.error(err); }
+    vencerCache((u) => u.startsWith("/api/visitas"));
+    if ($("#tk-corpo")) carregarTarefas();
+  }
+
   function abrirCartao(id) {
-    const v = visitaDoQuadro(id);
+    const v = tk.lista.find((x) => x.id === id);
     if (v) editarVisita(id, null, v);        // ao salvar, a tela Tarefas aplica a tarefa gravada (aplicarSalva)
   }
 
   function onTarefas(e) {
     if (e.target.closest("[data-tk-tentar]")) { carregarTarefas(); return; }
-    const vt = e.target.closest("[data-vista-tk]");
-    if (vt) { tk.vista = vt.dataset.vistaTk; renderFiltrosTarefas(); carregarTarefas(); return; }
-    if (e.target.closest("[data-qc-abrir]")) { abrirColunas(); return; }
+    const et = e.target.closest("[data-tk-etapa]");
+    if (et) { tk.etapa = et.dataset.tkEtapa; tk.pagina = 1; renderEtapasTarefas(); carregarTarefas(); return; }
+    if (e.target.closest("[data-et-tarefas]")) {
+      window.etapas.tarefas(() => { quadro.cfg = null; vencerCache((u) => u.startsWith("/api/visitas")); carregarTarefas(); });
+      return;
+    }
     if (e.target.closest("[data-tk-filtros]")) { tk.filtrosAbertos = !tk.filtrosAbertos; renderFiltrosTarefas(); return; }
-    const aba = e.target.closest("[data-kb-aba]");
-    if (aba) { mostrarColuna(aba.dataset.kbAba); return; }
-    const mais = e.target.closest("[data-kb-mais]");
-    if (mais) { carregarMaisColuna(mais.dataset.kbMais, mais); return; }
-    if (e.target.closest(".kb-mover")) return;
-    const card = e.target.closest(".kb-card");
-    if (card) { abrirCartao(+card.dataset.kb); return; }
+    if (e.target.closest(".tk-mover")) return;
     const gt = e.target.closest("[data-g-tentar]");
     if (gt) { tentarGoogle(gt); return; }
     const fin = e.target.closest("[data-finalizar]");
-    if (fin) { finalizar(fin, tk.lista, (d, antiga) => aplicarSalva(d.visita, antiga)); return; }
+    if (fin) { finalizar(fin, tk.lista, (d) => aplicarSalva(d.visita)); return; }
     const pag = e.target.closest("[data-tf-pag]");
     if (pag) { tk.pagina += +pag.dataset.tfPag; carregarTarefas(); $("#view-tasks").scrollIntoView({ block: "start" }); return; }
     const vis = e.target.closest("[data-visita]");
-    if (vis) editarVisita(+vis.dataset.visita);
-  }
-
-
-  /* --------------------------------------------------------------- quadro (Kanban) */
-  // colunas personalizáveis (Configurações do quadro); o tipo da coluna define o status gravado na tarefa
-  const quadro = { cfg: null, dados: null, url: "", arrasto: null, aba: null, redesenhar: false };
-  // celular: uma coluna por vez (abas + deslizar). Tela de toque sem mouse: sem arrastar nativo (usa toque longo)
-  const umaColuna = () => matchMedia("(max-width: 760px)").matches;
-  const soToque = () => matchMedia("(hover: none) and (pointer: coarse)").matches;
-  const FRESCO_TAREFAS = 60000;   // dados das tarefas valem 60 s; gravações feitas aqui já atualizam na hora
-  const TIPOS_COLUNA = { aberta: "Em aberto", concluida: "Concluída", cancelada: "Cancelada", nao_realizada: "Não realizada" };
-  const CORES = { cinza: "Cinza", azul: "Azul", verde: "Verde", amarelo: "Amarelo", laranja: "Laranja", vermelho: "Vermelho", roxo: "Roxo" };
-
-  async function garantirQuadroCfg(forcar = false) {
-    try { quadro.cfg = await api("/api/configuracoes/quadro", forcar ? {} : { cache: 60000 }); }
-    catch (err) { if (!quadro.cfg) throw err; }
-    return quadro.cfg;
-  }
-
-  const etapaPill = (v) => (v.etapa_nome
-    ? `<span class="kb-etapa"><i class="kb-cor cor-${esc(v.etapa_cor || "cinza")}"></i>${esc(v.etapa_nome)}</span>${v.atrasada ? ` <span class="vis-status st-atrasada">Atrasada</span>` : ""}`
-    : statusPill(v));
-
-  function urlQuadro() {
-    const qs = new URLSearchParams({ situacao: tk.situacao });
-    if (tk.vendedor) qs.set("vendedor", tk.vendedor);
-    if (tk.tipo) qs.set("tipo", tk.tipo);
-    if (tk.periodo === "atrasadas") qs.set("status", "atrasada");
-    else {
-      const [de, ate] = periodoTarefas();
-      if (de) qs.set("de", de);
-      if (ate) qs.set("ate", ate);
-    }
-    return `/api/visitas/quadro?${qs}`;
-  }
-
-  /* As colunas (nome, tipo, cor, entrada) já vêm na resposta do quadro: sem requisição separada. A configuração
-     completa (com o total de cada coluna) só é buscada ao abrir "Colunas do quadro". */
-  function colunasDoQuadro(d) {
-    if (d && d.colunas) quadro.cfg = { ...(quadro.cfg || {}), colunas: d.colunas.map(({ id, nome, tipo, cor, entrada }) => ({ id, nome, tipo, cor, entrada })) };
-  }
-
-  /* A outra visualização (lista/quadro) é buscada em segundo plano depois que a atual aparece: trocar fica imediato. */
-  function preCarregar(url) {
-    // só a PRIMEIRA vez (troca instantânea). Depois de gravar, a outra visualização já recebeu a tarefa no lugar e
-    // confere com o banco quando for aberta: antes, cada salvamento buscava as duas visualizações.
-    if (cacheApi.has(url)) return;
-    api(url, { chave: "tarefas-pre" }).catch(() => {});
-  }
-
-  async function carregarQuadro() {
-    const url = urlQuadro();
-    quadro.url = url;
-    try {
-      await carregarSecao(url, (d) => {
-        if (quadro.url !== url || tk.vista !== "quadro") return;
-        quadro.dados = d; tk.hoje = d.hoje;
-        colunasDoQuadro(d);
-        renderQuadro();
-      }, { fresco: FRESCO_TAREFAS, box: $("#tk-corpo"), chave: "tarefas" });
-      preCarregar(urlTarefas());
-    } catch (err) {
-      if (quadro.url !== url || tk.vista !== "quadro") return;
-      $("#tk-corpo").innerHTML = `<div class="notice erro">Não foi possível carregar o quadro: ${esc(err.message)}
-        <button type="button" class="btn btn-sm" data-tk-tentar>Tentar de novo</button></div>`;
-    }
-  }
-
-  function opcoesMover(v) {
-    const cols = (quadro.cfg && quadro.cfg.colunas) || (quadro.dados ? quadro.dados.colunas : []);
-    return cols.map((c) => `<option value="${esc(c.id)}"${c.id === v.etapa_id ? " selected" : ""}>${esc(c.nome)}</option>`).join("");
-  }
-
-  function cartaoKb(v) {
-    return `<article class="kb-card${v.atrasada ? " atrasada" : ""}${emGravacao.has(v.id) ? " salvando" : ""}" data-kb="${v.id}"${soToque() ? "" : " draggable=\"true\""} tabindex="0"
-        title="${soToque() ? "Toque para ver os detalhes" : "Arraste para outra coluna ou clique para ver os detalhes"}">
-      <div class="kb-l1">${tipoTag(v)} <b>${esc(v.tipo_rotulo || rotuloTipo(v.tipo))}</b>${v.atrasada ? ` <span class="vis-status st-atrasada">Atrasada</span>` : ""}</div>
-      <div class="kb-cliente">${esc(v.cliente_nome)}</div>
-      <div class="kb-meta"><span title="Prazo">${ICO.cal} ${esc(dataBR(v.data))}${v.hora ? ` ${esc(v.hora)}` : ""}</span>
-        <span title="Responsável">${ICO.user} ${esc(v.vendedor || "—")}</span></div>
-      <label class="kb-mover"><span>Mover para</span><select data-mover="${v.id}" aria-label="Mover tarefa para outra coluna">${opcoesMover(v)}</select></label>
-    </article>`;
-  }
-
-  function renderQuadro() {
-    const d = quadro.dados;
-    if (!d || tk.vista !== "quadro" || !$("#tk-corpo")) return;   // com a lista aberta, o quadro não desenha por cima
-    // trocar o HTML no meio de um arrasto deixaria o arrasto "preso" (o cartão de origem some): redesenha ao soltar
-    // (um arrasto "abandonado" — cartão fora da tela ou parado há mais de 1 min — não segura o quadro)
-    if (quadro.arrasto && quadro.arrasto.el.isConnected && Date.now() - quadro.arrasto.t < 60000) { quadro.redesenhar = true; return; }
-    if (quadro.arrasto) { quadro.arrasto.el.classList.remove("arrastando"); $$(".kb-fantasma").forEach((f) => f.remove()); quadro.arrasto = null; }
-    quadro.redesenhar = false;
-    const total = d.colunas.reduce((s, c) => s + c.total, 0);
-    $("#tk-sub").textContent = `${total.toLocaleString("pt-BR")} tarefa(s) no quadro`;
-    if (!d.colunas.length) { $("#tk-corpo").innerHTML = `<p class="muted cal-vazio">Nenhuma coluna para a situação escolhida.</p>`; return; }
-    if (!d.colunas.some((c) => c.id === quadro.aba)) quadro.aba = d.colunas[0].id;
-    const antigo = $("#tk-corpo .kanban");
-    const rolagem = antigo ? { x: antigo.scrollLeft, listas: Object.fromEntries($$("#tk-corpo .kb-lista").map((l) => [l.dataset.col, l.scrollTop])) } : null;
-    $("#tk-corpo").innerHTML = `<div class="kb-abas" role="tablist" aria-label="Colunas do quadro">${d.colunas.map((c) => `
-        <button type="button" role="tab" class="kb-aba${c.id === quadro.aba ? " ativa" : ""}" data-kb-aba="${esc(c.id)}" aria-selected="${c.id === quadro.aba}">
-          <i class="kb-cor cor-${esc(c.cor)}"></i>${esc(c.nome)} <span data-total="${esc(c.id)}">${c.total.toLocaleString("pt-BR")}</span></button>`).join("")}</div>
-      <div class="kanban">${d.colunas.map((c) => `
-      <section class="kb-col${c.id === quadro.aba ? " ativa" : ""}" data-col="${esc(c.id)}" aria-label="${esc(c.nome)}">
-        <header class="kb-cab"><i class="kb-cor cor-${esc(c.cor)}"></i><b>${esc(c.nome)}</b><span class="kb-total" data-total="${esc(c.id)}">${c.total.toLocaleString("pt-BR")}</span></header>
-        <div class="kb-lista" data-col="${esc(c.id)}" data-tipo="${esc(c.tipo)}">${c.visitas.map(cartaoKb).join("") || `<p class="kb-vazio">Nenhuma tarefa</p>`}</div>
-        ${c.total > c.visitas.length ? `<button type="button" class="btn btn-sm kb-mais" data-kb-mais="${esc(c.id)}">Carregar mais (${(c.total - c.visitas.length).toLocaleString("pt-BR")})</button>` : ""}
-      </section>`).join("")}</div>`;
-    if (rolagem) {
-      $("#tk-corpo .kanban").scrollLeft = rolagem.x;
-      $$("#tk-corpo .kb-lista").forEach((l) => { if (rolagem.listas[l.dataset.col]) l.scrollTop = rolagem.listas[l.dataset.col]; });
-    }
-  }
-
-  /* Celular: mostra uma coluna por vez; troca pelas abas ou deslizando o dedo para os lados. */
-  function mostrarColuna(id) {
-    if (!quadro.dados || !colunaDoQuadro(id)) return;
-    quadro.aba = id;
-    $$("#tk-corpo .kb-aba").forEach((b) => { const on = b.dataset.kbAba === id; b.classList.toggle("ativa", on); b.setAttribute("aria-selected", on); });
-    $$("#tk-corpo .kb-col").forEach((c) => c.classList.toggle("ativa", c.dataset.col === id));
-    const aba = $(`#tk-corpo .kb-aba[data-kb-aba="${CSS.escape(id)}"]`);
-    if (aba) aba.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }
-
-  function colunaVizinha(passo) {
-    const ids = quadro.dados ? quadro.dados.colunas.map((c) => c.id) : [];
-    const i = ids.indexOf(quadro.aba) + passo;
-    if (i >= 0 && i < ids.length) mostrarColuna(ids[i]);
-  }
-
-  const visitaDoQuadro = (id) => quadro.dados && quadro.dados.colunas.flatMap((c) => c.visitas).find((v) => v.id === id);
-  const colunaDoQuadro = (id) => quadro.dados && quadro.dados.colunas.find((c) => c.id === id);
-
-  function ajustarTotal(colId, delta) {
-    const c = colunaDoQuadro(colId);
-    if (!c) return;
-    c.total += delta;
-    $$(`[data-total="${CSS.escape(colId)}"]`).forEach((el) => { el.textContent = c.total.toLocaleString("pt-BR"); });
-  }
-
-  /* Move: o cartão vai para a coluna nova já marcado como "salvando"; se a gravação falhar, volta para onde estava
-     (a tela nunca fica diferente do banco). Depois do sucesso, o quadro é conferido com o servidor. */
-  async function moverTarefa(id, destino, el = null) {
-    const v = visitaDoQuadro(id);
-    if (!v || v.etapa_id === destino) return;
-    const origem = el ? { pai: el.parentElement, prox: el.nextSibling } : null;
-    const lista = $(`.kb-lista[data-col="${CSS.escape(destino)}"]`);
-    if (el && lista) { lista.querySelector(".kb-vazio")?.remove(); lista.prepend(el); el.classList.add("salvando"); }
-    const de = v.etapa_id;
-    ajustarTotal(de, -1); ajustarTotal(destino, 1);
-    let r;
-    try {
-      r = await api(`/api/visitas/${id}/mover`, { method: "POST", json: { etapa: destino } });
-      if (r.visita.status === "realizada" && v.status !== "realizada") {
-        toast(r.visita.tipo === "presencial" ? `Visita concluída em ${dataBR(r.visita.realizada_em)}. Última visita do cliente atualizada.`
-          : `Tarefa concluída em ${dataBR(r.visita.realizada_em)}.`);
-      }
-    } catch (err) {
-      ajustarTotal(destino, -1); ajustarTotal(de, 1);
-      if (el && origem) { origem.pai.insertBefore(el, origem.prox); el.classList.remove("salvando"); }
-      toast(`Não foi possível mover a tarefa: ${err.message}`, "error");
-      if (!el) renderQuadro();
-      return;
-    }
-    try { aplicarMovida(r.visita, de, destino, el); }
-    catch (err) { console.error(err); renderQuadro(); }      // gravou; se o redesenho parcial falhar, refaz o quadro todo
-    finally { if (el) el.classList.remove("salvando"); }
-  }
-
-  /* Depois de gravar: o cartão passa a mostrar o estado devolvido pelo servidor (status, etapa, atraso) e os dados
-     guardados do quadro são corrigidos no lugar — sem buscar o quadro inteiro de novo. As listas guardadas recebem a
-     tarefa atualizada e ficam vencidas (conferem com o banco em segundo plano quando forem abertas). */
-  function aplicarMovida(nova, de, destino, el) {
-    const d = quadro.dados;
-    const cOrig = colunaDoQuadro(de), cDest = colunaDoQuadro(nova.etapa_id);
-    const pos = cOrig && cOrig === cDest ? cOrig.visitas.findIndex((x) => x.id === nova.id) : -1;
-    if (pos >= 0) cOrig.visitas[pos] = nova;          // mesma coluna (edição): fica no mesmo lugar
-    else {
-      if (cOrig) cOrig.visitas = cOrig.visitas.filter((x) => x.id !== nova.id);
-      if (cDest) cDest.visitas.unshift(nova);
-    }
-    if (nova.etapa_id !== destino) {             // o servidor pôs em outra coluna: corrige os totais e redesenha
-      ajustarTotal(destino, -1); ajustarTotal(nova.etapa_id, 1);
-      renderQuadro();
-    } else if (el && el.isConnected) el.outerHTML = cartaoKb(nova);
-    else renderQuadro();
-    if (d && quadro.url) cacheSet(quadro.url, d);
-    for (const [u, e] of cacheApi) {
-      if (u === quadro.url || !u.startsWith("/api/visitas")) continue;
-      const trocar = (lista) => Array.isArray(lista) && lista.forEach((x, i) => { if (x && x.id === nova.id) lista[i] = nova; });
-      trocar(e.data && e.data.visitas);
-      (e.data && e.data.colunas || []).forEach((c) => trocar(c.visitas));
-    }
-  }
-
-  /* Tarefa editada no diálogo (tela Tarefas): o servidor devolveu a tarefa gravada. Ela entra no lugar da antiga
-     no quadro e na lista guardados (o cartão é trocado; as colunas só se a etapa mudou) e a tela confere com o
-     banco em segundo plano — sem antes redesenhar a versão velha e sem buscar a outra visualização. */
-  function aplicarSalva(nova, antiga) {
-    const de = antiga && antiga.etapa_id;
-    try {
-      if (quadro.dados) {
-        const el = $(`.kb-card[data-kb="${nova.id}"]`);
-        if (de && de !== nova.etapa_id && colunaDoQuadro(de)) { ajustarTotal(de, -1); ajustarTotal(nova.etapa_id, 1); }
-        aplicarMovida(nova, de, nova.etapa_id, el);
-      } else {
-        for (const [, e] of cacheApi) (e.data && e.data.visitas || []).forEach((x, i, l) => { if (x.id === nova.id) l[i] = nova; });
-      }
-      tk.lista = tk.lista.map((x) => (x.id === nova.id ? nova : x));
-      if (tk.vista === "lista") renderTarefas();
-    } catch (err) { console.error(err); }
-    vencerCache((u) => u.startsWith("/api/visitas"));   // corrigido no lugar, mas ainda conferido com o banco
-    carregarTarefas();          // confere a visualização aberta (filtros, ordem e totais) com o banco
-  }
-
-  /* Encerra qualquer arrasto (mouse ou toque) e aplica um redesenho que ficou esperando. Chamado ao soltar, ao
-     cancelar e ao sair da tela: nenhum estado de arrasto sobrevive a uma troca de aba. */
-  function limparArrasto() {
-    if (quadro.arrasto && quadro.arrasto.el) quadro.arrasto.el.classList.remove("arrastando");
-    $$(".kb-lista.alvo").forEach((l) => l.classList.remove("alvo"));
-    $$(".kb-fantasma").forEach((f) => f.remove());
-    quadro.arrasto = null;
-    if (quadro.redesenhar && tk.vista === "quadro") renderQuadro();
-  }
-
-  function ligarArrasto(box) {
-    box.addEventListener("dragstart", (e) => {
-      const card = e.target.closest(".kb-card");
-      if (!card) return;
-      quadro.arrasto = { id: +card.dataset.kb, el: card, t: Date.now() };
-      e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/plain", card.dataset.kb);
-      requestAnimationFrame(() => card.classList.add("arrastando"));
-    });
-    // no documento (não no quadro): se o cartão sair da tela durante o arrasto, o fim ainda é recebido
-    document.addEventListener("dragend", () => { if (quadro.arrasto) limparArrasto(); });
-    box.addEventListener("dragover", (e) => {
-      const lista = e.target.closest(".kb-lista");
-      if (!lista || !quadro.arrasto) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "move";
-      $$(".kb-lista.alvo").forEach((l) => l !== lista && l.classList.remove("alvo"));
-      lista.classList.add("alvo");
-    });
-    box.addEventListener("drop", (e) => {
-      const lista = e.target.closest(".kb-lista");
-      if (!lista || !quadro.arrasto) return;
-      e.preventDefault();
-      const { id, el } = quadro.arrasto;
-      limparArrasto();
-      moverTarefa(id, lista.dataset.col, el.isConnected ? el : null);
-    });
-    ligarToque(box);
-  }
-
-  /* Toque: no celular (uma coluna) desliza entre colunas; em tablet (várias colunas) segurar o cartão ~0,4 s e
-     arrastar move a tarefa. Em qualquer tela de toque a lista "Mover para" do cartão também troca a coluna. */
-  function ligarToque(box) {
-    let espera = null, ini = null, fantasma = null, semClique = 0;
-    const cancelarEspera = () => { clearTimeout(espera); espera = null; };
-    const posicionar = (x, y) => {
-      if (!fantasma) return;
-      fantasma.style.transform = `translate(${x - fantasma.offsetWidth / 2}px, ${y - 24}px)`;
-      const alvo = document.elementFromPoint(x, y);
-      const lista = alvo && alvo.closest(".kb-lista");
-      $$(".kb-lista.alvo").forEach((l) => l !== lista && l.classList.remove("alvo"));
-      if (lista) lista.classList.add("alvo");
-      const kb = $("#tk-corpo .kanban");          // perto da borda: rola o quadro para alcançar as outras colunas
-      if (kb) { if (x < 40) kb.scrollLeft -= 14; else if (x > innerWidth - 40) kb.scrollLeft += 14; }
-      quadro.arrasto.alvo = lista ? lista.dataset.col : null;
-    };
-    box.addEventListener("touchstart", (e) => {
-      cancelarEspera();
-      if (e.touches.length !== 1 || !$("#tk-corpo .kanban")) return;
-      const p = e.touches[0];
-      ini = { x: p.clientX, y: p.clientY, t: Date.now() };
-      const card = e.target.closest(".kb-card");
-      if (!card || umaColuna() || e.target.closest("select, button, a, input")) return;
-      espera = setTimeout(() => {
-        espera = null;
-        quadro.arrasto = { id: +card.dataset.kb, el: card, alvo: null, t: Date.now() };
-        card.classList.add("arrastando");
-        fantasma = card.cloneNode(true);
-        fantasma.className = "kb-card kb-fantasma";
-        fantasma.style.width = `${card.offsetWidth}px`;
-        document.body.appendChild(fantasma);
-        posicionar(ini.x, ini.y);
-        if (navigator.vibrate) navigator.vibrate(12);
-      }, 400);
-    }, { passive: true });
-    box.addEventListener("touchmove", (e) => {
-      const p = e.touches[0];
-      if (espera && ini && Math.hypot(p.clientX - ini.x, p.clientY - ini.y) > 8) cancelarEspera();   // é rolagem
-      if (!fantasma || !quadro.arrasto) return;
-      e.preventDefault();                       // durante o arrasto o dedo não rola a página
-      posicionar(p.clientX, p.clientY);
-    }, { passive: false });
-    const soltar = (e, valer) => {
-      cancelarEspera();
-      if (!fantasma || !quadro.arrasto) {
-        // celular: deslizar para os lados troca de coluna
-        const p = e.changedTouches && e.changedTouches[0];
-        if (valer && p && ini && umaColuna() && e.target.closest(".kanban") && Date.now() - ini.t < 600) {
-          const dx = p.clientX - ini.x, dy = p.clientY - ini.y;
-          if (Math.abs(dx) > 60 && Math.abs(dx) > 1.5 * Math.abs(dy)) colunaVizinha(dx < 0 ? 1 : -1);
-        }
-        return;
-      }
-      const { id, el, alvo } = quadro.arrasto;
-      fantasma = null;
-      semClique = Date.now();
-      limparArrasto();
-      if (valer && alvo) moverTarefa(id, alvo, el.isConnected ? el : null);
-    };
-    box.addEventListener("touchend", (e) => soltar(e, true));
-    box.addEventListener("touchcancel", (e) => soltar(e, false));
-    // o toque que encerra um arrasto não abre o cartão; o toque longo não abre o menu do navegador
-    box.addEventListener("click", (e) => { if (Date.now() - semClique < 450) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
-    box.addEventListener("contextmenu", (e) => { if (soToque() && e.target.closest(".kb-card")) e.preventDefault(); });
-  }
-
-  async function carregarMaisColuna(colId, btn) {
-    btn.disabled = true;
-    const c = colunaDoQuadro(colId);
-    try {
-      const d = await api(`${urlQuadro()}&coluna=${encodeURIComponent(colId)}&offset=${c.visitas.length}`);
-      const novas = (d.colunas[0] && d.colunas[0].visitas) || [];
-      c.visitas.push(...novas.filter((v) => !c.visitas.some((x) => x.id === v.id)));
-      renderQuadro();
-    } catch (err) { toast(err.message, "error"); btn.disabled = false; }
-  }
-
-  /* --------------------------------------------------------------- gerenciar colunas */
-  const qc = { colunas: [], removidas: [], erros: {}, pendentes: {} };
-
-  async function abrirColunas() {
-    let cfg;
-    try { cfg = await garantirQuadroCfg(true); } catch (err) { toast(err.message, "error"); return; }
-    qc.colunas = cfg.colunas.map((c) => ({ ...c }));
-    qc.removidas = []; qc.erros = {}; qc.pendentes = {};
-    let dlg = $("#dlg-quadro");
-    if (!dlg) {
-      dlg = document.createElement("dialog");
-      dlg.id = "dlg-quadro";
-      dlg.className = "modal modal-lg";
-      dlg.innerHTML = `<form method="dialog" id="form-quadro" novalidate>
-        <header class="modal-head"><h2>Colunas do quadro</h2><button type="button" class="icon-btn" data-qc-fechar aria-label="Fechar">&times;</button></header>
-        <div class="modal-body"><p class="help">Renomeie, reordene (arraste pela alça ou use as setas), escolha a cor e o que cada coluna representa.
-          O tipo define o status gravado: <b>Em aberto</b> = agendada, <b>Concluída</b> = realizada (visita presencial atualiza a última visita),
-          <b>Cancelada</b> e <b>Não realizada</b>. A coluna de <b>entrada</b> recebe as tarefas novas daquele tipo.</p>
-          <div class="form-error" id="qc-erro" hidden></div><ol class="qc-lista" id="qc-lista"></ol>
-          <button type="button" class="btn btn-sm" data-qc-nova>+ Adicionar coluna</button>
-          <div id="qc-removidas"></div></div>
-        <footer class="modal-foot"><span class="spacer"></span><button type="button" class="btn" data-qc-fechar>Cancelar</button>
-          <button type="submit" class="btn btn-primary" id="qc-salvar">Salvar colunas</button></footer></form>`;
-      document.body.appendChild(dlg);
-      dlg.addEventListener("click", onColunas);
-      dlg.addEventListener("input", onColunasCampo);
-      dlg.addEventListener("change", onColunasCampo);
-      $("#form-quadro").addEventListener("submit", (e) => { e.preventDefault(); salvarColunas(); });
-      ligarOrdemColunas($("#qc-lista"));
-    }
-    renderColunas();
-    dlg.showModal();
-  }
-
-  function renderColunas() {
-    const opt = (obj, atual) => Object.entries(obj).map(([k, r]) => `<option value="${k}"${k === atual ? " selected" : ""}>${r}</option>`).join("");
-    $("#qc-lista").innerHTML = qc.colunas.map((c, i) => `<li class="qc-linha" draggable="true" data-i="${i}">
-      <span class="qc-alca" title="Arraste para reordenar" aria-hidden="true">⋮⋮</span>
-      <i class="kb-cor cor-${esc(c.cor || "cinza")}"></i>
-      <input class="qc-nome" data-campo="nome" data-i="${i}" value="${esc(c.nome)}" maxlength="40" aria-label="Nome da coluna">
-      <select data-campo="tipo" data-i="${i}" aria-label="O que a coluna representa"${c.id ? " disabled title=\"Para outro tipo, crie uma coluna nova\"" : ""}>${opt(TIPOS_COLUNA, c.tipo)}</select>
-      <select data-campo="cor" data-i="${i}" aria-label="Cor">${opt(CORES, c.cor || "cinza")}</select>
-      <label class="qc-entrada"><input type="radio" name="qc-entrada-${esc(c.tipo)}" data-campo="entrada" data-i="${i}"${c.entrada ? " checked" : ""}> entrada</label>
-      <span class="muted qc-total">${c.id ? `${(c.total || 0).toLocaleString("pt-BR")} tarefa(s)` : "nova"}</span>
-      <span class="qc-acoes"><button type="button" class="icon-btn" data-qc-mover="-1" data-i="${i}" aria-label="Subir"${i === 0 ? " disabled" : ""}>↑</button>
-        <button type="button" class="icon-btn" data-qc-mover="1" data-i="${i}" aria-label="Descer"${i === qc.colunas.length - 1 ? " disabled" : ""}>↓</button>
-        <button type="button" class="icon-btn qc-excluir" data-qc-excluir="${i}" aria-label="Excluir coluna">&times;</button></span>
-      ${qc.erros[`coluna.${i}`] ? `<small class="err qc-err">${esc(qc.erros[`coluna.${i}`])}</small>` : ""}</li>`).join("");
-    $("#qc-removidas").innerHTML = qc.removidas.length ? `<h3 class="agenda-sub">Colunas excluídas</h3>${qc.removidas.map((c, i) => {
-      const opcoes = qc.colunas.filter((x) => x.tipo === c.tipo && x.id);
-      return `<div class="qc-removida${qc.pendentes[c.id] ? " pendente" : ""}"><b>${esc(c.nome)}</b>
-        ${c.total ? `<label>Mover as ${c.total.toLocaleString("pt-BR")} tarefa(s) para
-          <select data-qc-destino="${i}"><option value="">Escolha…</option>${opcoes.map((x) => `<option value="${esc(x.id)}"${x.id === c.destino ? " selected" : ""}>${esc(x.nome)}</option>`).join("")}</select></label>
-          ${opcoes.length ? "" : `<small class="err">Não há outra coluna “${esc(TIPOS_COLUNA[c.tipo])}” salva para receber as tarefas.</small>`}`
-        : `<span class="muted">sem tarefas</span>`}
-        <button type="button" class="link" data-qc-desfazer="${i}">Desfazer</button></div>`;
-    }).join("")}` : "";
-    const erro = qc.erros.colunas || qc.erros.geral;
-    $("#qc-erro").hidden = !erro;
-    $("#qc-erro").textContent = erro || "";
-  }
-
-  function onColunasCampo(e) {
-    const el = e.target;
-    if (el.dataset.qcDestino !== undefined) { qc.removidas[+el.dataset.qcDestino].destino = el.value; return; }
-    const i = el.dataset.i, campo = el.dataset.campo;
-    if (i === undefined || !campo) return;
-    const c = qc.colunas[+i];
-    if (campo === "entrada") qc.colunas.forEach((x) => { if (x.tipo === c.tipo) x.entrada = x === c; });
-    else c[campo] = el.value;
-    if (e.type === "change" && (campo === "tipo" || campo === "cor")) renderColunas();
-  }
-
-  function onColunas(e) {
-    if (e.target.closest("[data-qc-fechar]")) { $("#dlg-quadro").close(); return; }
-    if (e.target.closest("[data-qc-nova]")) {
-      qc.colunas.push({ nome: "", tipo: "aberta", cor: "cinza", entrada: false });
-      renderColunas();
-      $$("#qc-lista .qc-nome").pop().focus();
-      return;
-    }
-    const mv = e.target.closest("[data-qc-mover]");
-    if (mv) {
-      const i = +mv.dataset.i, j = i + +mv.dataset.qcMover;
-      [qc.colunas[i], qc.colunas[j]] = [qc.colunas[j], qc.colunas[i]];
-      qc.erros = {};
-      renderColunas();
-      return;
-    }
-    const ex = e.target.closest("[data-qc-excluir]");
-    if (ex) {
-      const [c] = qc.colunas.splice(+ex.dataset.qcExcluir, 1);
-      if (c.id) qc.removidas.push(c);          // coluna nova ainda não salva: só some
-      if (c.entrada) { const outra = qc.colunas.find((x) => x.tipo === c.tipo); if (outra) outra.entrada = true; }
-      qc.erros = {};
-      renderColunas();
-      return;
-    }
-    const des = e.target.closest("[data-qc-desfazer]");
-    if (des) {
-      const [c] = qc.removidas.splice(+des.dataset.qcDesfazer, 1);
-      delete c.destino;
-      qc.colunas.push(c);
-      renderColunas();
-    }
-  }
-
-  function ligarOrdemColunas(lista) {
-    let de = null;
-    lista.addEventListener("dragstart", (e) => {
-      const li = e.target.closest(".qc-linha");
-      if (!li || e.target.closest("input, select")) { e.preventDefault(); return; }
-      de = +li.dataset.i;
-      e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/plain", String(de));
-      li.classList.add("arrastando");
-    });
-    lista.addEventListener("dragover", (e) => { if (de !== null) { e.preventDefault(); } });
-    lista.addEventListener("drop", (e) => {
-      const li = e.target.closest(".qc-linha");
-      if (de === null || !li) return;
-      e.preventDefault();
-      const para = +li.dataset.i;
-      const [c] = qc.colunas.splice(de, 1);
-      qc.colunas.splice(para, 0, c);
-      de = null;
-      qc.erros = {};
-      renderColunas();
-    });
-    lista.addEventListener("dragend", () => { de = null; $$(".qc-linha.arrastando").forEach((x) => x.classList.remove("arrastando")); });
-  }
-
-  async function salvarColunas() {
-    const destinos = Object.fromEntries(qc.removidas.filter((c) => c.destino).map((c) => [c.id, c.destino]));
-    const corpo = { colunas: qc.colunas.map(({ id, nome, tipo, cor, entrada }) => ({ id, nome, tipo, cor, entrada })), destinos };
-    const btn = $("#qc-salvar");
-    btn.disabled = true;
-    try {
-      const d = await api("/api/configuracoes/quadro", { method: "PUT", json: corpo });
-      quadro.cfg = d;
-      $("#dlg-quadro").close();
-      toast(d.mensagem || "Colunas salvas.");
-      carregarTarefas();
-    } catch (err) {
-      qc.erros = { ...(err.fields || {}) };
-      qc.pendentes = {};
-      if (Array.isArray(qc.erros.destinos)) {
-        for (const p of qc.erros.destinos) qc.pendentes[p.id] = true;
-        qc.erros.geral = err.message;
-        delete qc.erros.destinos;
-      } else if (!Object.keys(qc.erros).length) qc.erros.geral = err.message;
-      renderColunas();
-    } finally { btn.disabled = false; }
+    if (vis) { abrirCartao(+vis.dataset.visita); }
   }
 
   /* Finalizar direto da lista (Tarefas, Início, perfil): mesma regra do diálogo — só a visita presencial
@@ -1310,7 +896,7 @@
     // Tarefas: editar uma tarefa fecha o diálogo na hora e o cartão fica "salvando" até o servidor confirmar.
     // Se a gravação falhar, o cartão volta ao normal e o diálogo reabre com o que foi digitado e o erro.
     const otimista = !!(ctx.id && !$("#view-tasks").hidden && !ctx.aoSalvar);
-    const cartaoEl = () => $(`.kb-card[data-kb="${ctx.id}"], .tarefa[data-tarefa="${ctx.id}"]`);
+    const cartaoEl = () => $(`.tarefa[data-tarefa="${ctx.id}"]`);
     form.salvando = true;
     btn.disabled = true;
     const rotulo = btn.textContent;
@@ -1327,7 +913,7 @@
       toast(msg);
       if (ctx.aoSalvar) ctx.aoSalvar(d);
       if (!$("#view-calendar").hidden) recarregar();
-      else if (!$("#view-tasks").hidden && ctx.id) aplicarSalva(d.visita, ctx.visita);   // só o que mudou
+      else if (!$("#view-tasks").hidden && ctx.id) aplicarSalva(d.visita);   // só o que mudou
       if (otimista) cartaoEl()?.classList.remove("salvando");
       else if (!ctx.aoSalvar) recarregarTelaAtual();     // Tarefas (nova), Início, perfil (cache já vencido)
     } catch (err) {

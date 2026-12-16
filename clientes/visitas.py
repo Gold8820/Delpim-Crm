@@ -330,7 +330,17 @@ def get(db, visita_id: int):
     return db.execute(_SELECT + "WHERE v.id = %s", (visita_id,)).fetchone()
 
 
-def _filtro_lista(de=None, ate=None, status="", vendedor="", cliente_id=None, tipo="") -> tuple[str, list]:
+def sem_acento_sql(expr: str) -> str:
+    """Expressão SQL em minúsculas e sem acentos (comparável a validation.norm_search), sem depender de extensão."""
+    return (f"translate(lower(coalesce({expr}, '')), 'áàâãäéèêëíìîïóòôõöúùûüçñ', "
+            "'aaaaaeeeeiiiiooooouuuucn')")
+
+
+def _filtro_lista(de=None, ate=None, status="", vendedor="", cliente_id=None, tipo="", q="", etapa="",
+                  db=None) -> tuple[str, list]:
+    """Condições da lista de tarefas (alias v = visitas, c = clientes). `etapa`: a coluna/etapa da tarefa (Pendente,
+    Em andamento, Realizada...), pela mesma regra do quadro; `q`: cliente (código, nome, CNPJ), responsável ou
+    observações — cada palavra precisa aparecer em algum deles."""
     where, params = ["1=1"], []
     if _data(de):
         where.append("v.data >= %s"); params.append(de)
@@ -346,20 +356,36 @@ def _filtro_lista(de=None, ate=None, status="", vendedor="", cliente_id=None, ti
         where.append("lower(coalesce(v.vendedor, '')) = lower(%s)"); params.append(str(vendedor)[:MAX_VENDEDOR])
     if cliente_id:
         where.append("v.cliente_id = %s"); params.append(int(cliente_id))
+    if etapa and db is not None:
+        from . import quadro
+        cfg = quadro.load(db)
+        col = quadro.coluna(cfg, etapa)
+        if col is None:
+            where.append("1=0")                  # etapa que não existe mais: nenhuma tarefa
+        else:
+            sql, p = quadro._condicao(cfg, col)
+            where.append(sql); params += p
+    from .validation import norm_search
+    for token in norm_search(str(q or "")[:100]).split()[:8]:
+        like = "%" + token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        where.append(f"(c.busca LIKE %s OR {sem_acento_sql('v.vendedor')} LIKE %s "
+                     f"OR {sem_acento_sql('v.observacoes')} LIKE %s)")
+        params += [like, like, like]
     return " AND ".join(where), params
 
 
 def listar(db, de=None, ate=None, status="", vendedor="", cliente_id=None, tipo="", limite=5000,
-           offset=0) -> list[dict]:
-    where, params = _filtro_lista(de, ate, status, vendedor, cliente_id, tipo)
+           offset=0, q="", etapa="") -> list[dict]:
+    where, params = _filtro_lista(de, ate, status, vendedor, cliente_id, tipo, q, etapa, db)
     rows = db.execute(_SELECT + "WHERE " + where + " ORDER BY v.data, v.hora NULLS FIRST, v.id LIMIT %s OFFSET %s",
                       params + [limite, max(0, int(offset))]).fetchall()
     return _serializar(db, rows)
 
 
-def contar(db, de=None, ate=None, status="", vendedor="", cliente_id=None, tipo="") -> int:
-    where, params = _filtro_lista(de, ate, status, vendedor, cliente_id, tipo)
-    return db.execute("SELECT COUNT(*) FROM visitas v WHERE " + where, params).fetchone()[0]
+def contar(db, de=None, ate=None, status="", vendedor="", cliente_id=None, tipo="", q="", etapa="") -> int:
+    where, params = _filtro_lista(de, ate, status, vendedor, cliente_id, tipo, q, etapa, db)
+    juntar = " JOIN clientes c ON c.id = v.cliente_id" if q and q.strip() else ""
+    return db.execute("SELECT COUNT(*) FROM visitas v" + juntar + " WHERE " + where, params).fetchone()[0]
 
 
 def _mes_esperado(regras: list[dict], ref: date) -> date | None:

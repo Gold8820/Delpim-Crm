@@ -10,7 +10,7 @@ from pathlib import Path
 
 from flask import Blueprint, Response, current_app, g, jsonify, redirect, render_template, request
 
-from . import configs as cfg, db as dbmod, google_agenda, importer, painel, perfil, quadro, repository as repo, visitas
+from . import configs as cfg, db as dbmod, google_agenda, importer, negocios, painel, perfil, quadro, repository as repo, visitas
 from .classification import LABELS, describe_faixas, validate_faixas
 from .db import get_db
 from .validation import (CLIENT_EXTRA_LABELS, CONTRACT_EXTRA_LABELS, CONTRACT_LABELS, FIELD_LABELS, UFS,
@@ -903,10 +903,13 @@ def visitas_list():
     a = request.args
     db = get_db()
     filtros = {"de": a.get("de"), "ate": a.get("ate"), "status": a.get("status", ""), "vendedor": a.get("vendedor", ""),
-               "cliente_id": a.get("cliente_id", type=int), "tipo": a.get("tipo", "")}
+               "cliente_id": a.get("cliente_id", type=int), "tipo": a.get("tipo", ""),
+               "q": a.get("q", ""), "etapa": a.get("etapa", "")}
     corpo = {"hoje": visitas.hoje().isoformat(), "status": visitas.STATUS}
     pagina = a.get("pagina", type=int)
     if pagina:
+        # tela Tarefas: as etapas (Pendente, Em andamento...) vão junto, para os filtros e a troca de etapa na lista
+        corpo["etapas"] = [{k: c[k] for k in ("id", "nome", "tipo", "cor")} for c in quadro.load(db)["colunas"]]
         por_pagina = max(10, min(a.get("por_pagina", 30, type=int), 200))
         pagina = max(1, pagina)
         corpo.update(visitas=visitas.listar(db, **filtros, limite=por_pagina, offset=(pagina - 1) * por_pagina),
@@ -1002,6 +1005,82 @@ def visitas_quadro():
     return jsonify(quadro.quadro(get_db(), situacao=a.get("situacao", "todas"), coluna_id=a.get("coluna") or None,
                                  offset=a.get("offset", 0, type=int), de=a.get("de"), ate=a.get("ate"),
                                  vendedor=a.get("vendedor", ""), tipo=a.get("tipo", ""), status=a.get("status", "")))
+
+
+# --------------------------------------------------------------------------- negócios (funil de oportunidades)
+
+@bp.get("/api/negocios")
+def negocios_quadro():
+    """Funil: etapas com os negócios de cada uma e os indicadores, com os filtros (responsável, pesquisa, cliente)."""
+    a = request.args
+    return jsonify(negocios.quadro_negocios(get_db(), vendedor=a.get("vendedor", ""), q=a.get("q", ""),
+                                            cliente_id=a.get("cliente_id", type=int)))
+
+
+@bp.get("/api/negocios/<int:negocio_id>")
+def negocios_get(negocio_id: int):
+    db = get_db()
+    d = negocios.obter(db, negocio_id)
+    if d is None:
+        return error("Negócio não encontrado.", 404)
+    return jsonify({"negocio": d, "historico": negocios.historico(db, negocio_id)})
+
+
+def _negocio_gravar(fn):
+    db = get_db()
+    try:
+        r = fn(db)
+        db.commit()
+    except visitas.VisitaErro as exc:
+        db.rollback()
+        return _visita_erro(exc)
+    except dbmod.IntegrityError:
+        db.rollback()
+        return error("Não foi possível salvar o negócio (dados inválidos).", 409)
+    return r
+
+
+@bp.post("/api/negocios")
+def negocios_create():
+    def fn(db):
+        novo = negocios.criar(db, request.get_json(silent=True), _usuario())
+        return jsonify({"negocio": negocios.obter(db, novo), "mensagem": "Negócio cadastrado."}), 201
+    return _negocio_gravar(fn)
+
+
+@bp.put("/api/negocios/<int:negocio_id>")
+def negocios_update(negocio_id: int):
+    return _negocio_gravar(lambda db: jsonify({"negocio": negocios.atualizar(db, negocio_id, request.get_json(silent=True),
+                                                                          _usuario()), "mensagem": "Negócio salvo."}))
+
+
+@bp.post("/api/negocios/<int:negocio_id>/mover")
+def negocios_mover(negocio_id: int):
+    """Quadro: muda só a etapa. Em caso de erro nada é gravado (a tela devolve o cartão para a etapa de antes)."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or not body.get("etapa"):
+        return error("Informe a etapa de destino.")
+    return _negocio_gravar(lambda db: jsonify({"negocio": negocios.atualizar(db, negocio_id, {"etapa": str(body["etapa"])},
+                                                                          _usuario())}))
+
+
+@bp.delete("/api/negocios/<int:negocio_id>")
+def negocios_delete(negocio_id: int):
+    def fn(db):
+        negocios.excluir(db, negocio_id)
+        return jsonify({"ok": True, "mensagem": "Negócio excluído."})
+    return _negocio_gravar(fn)
+
+
+@bp.get("/api/configuracoes/negocios")
+def negocios_config_get():
+    return jsonify(negocios.payload(get_db()))
+
+
+@bp.put("/api/configuracoes/negocios")
+def negocios_config_put():
+    return _negocio_gravar(lambda db: jsonify({**negocios.salvar_etapas(db, request.get_json(silent=True), _usuario()),
+                                               "mensagem": "Etapas do funil salvas."}))
 
 
 @bp.get("/api/configuracoes/quadro")

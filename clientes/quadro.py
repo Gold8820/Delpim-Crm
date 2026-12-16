@@ -128,21 +128,21 @@ def payload(db) -> dict:
             "obrigatorios": list(OBRIGATORIOS)}
 
 
-def salvar(db, body, usuario=None) -> dict:
-    """Grava as colunas (nome, tipo, cor, entrada, ordem). Coluna excluída com tarefas exige um destino do mesmo tipo
-    em `destinos` ({coluna_excluida: coluna_destino}); as tarefas são movidas e a movimentação vai para o histórico."""
-    if not isinstance(body, dict) or not isinstance(body.get("colunas"), list):
-        raise QuadroErro("Dados inválidos.")
-    antigo = load(db)
-    antigos = {c["id"]: c for c in antigo["colunas"]}
+def normalizar_colunas(itens, antigos: dict, tipos: dict, obrigatorios, *, entrada=True, erro=QuadroErro) -> list[dict]:
+    """Valida e normaliza as colunas de um quadro (Tarefas e Negócios usam a mesma regra): nome obrigatório e único,
+    tipo válido e imutável depois de salvo (mudaria o significado de tudo o que já está na coluna), id estável,
+    cor da paleta discreta e pelo menos uma coluna de cada tipo obrigatório. Com `entrada`, exatamente uma coluna de
+    entrada por tipo."""
+    if not isinstance(itens, list):
+        raise erro("Dados inválidos.")
+    if not 1 <= len(itens) <= MAX_COLUNAS:
+        raise erro(f"Use de 1 a {MAX_COLUNAS} colunas.")
     erros, novas, nomes, usados = {}, [], set(), set()
-    if not 1 <= len(body["colunas"]) <= MAX_COLUNAS:
-        raise QuadroErro(f"Use de 1 a {MAX_COLUNAS} colunas.")
-    for i, item in enumerate(body["colunas"]):
-        if not isinstance(item, dict):
-            raise QuadroErro("Dados inválidos.")
-        nome = re.sub(r"\s+", " ", str(item.get("nome") or "")).strip()
-        tipo = item.get("tipo")
+    for i, it in enumerate(itens):
+        if not isinstance(it, dict):
+            raise erro("Dados inválidos.")
+        nome = re.sub(r"\s+", " ", str(it.get("nome") or "")).strip()
+        tipo = it.get("tipo")
         if not nome:
             erros[f"coluna.{i}"] = "Informe o nome da coluna."
         elif len(nome) > MAX_NOME:
@@ -150,12 +150,11 @@ def salvar(db, body, usuario=None) -> dict:
         elif nome.lower() in nomes:
             erros[f"coluna.{i}"] = "Já existe uma coluna com este nome."
         nomes.add(nome.lower())
-        if tipo not in TIPOS:
+        if tipo not in tipos:
             erros[f"coluna.{i}"] = "Escolha o que a coluna representa."
-        cid = item.get("id") if item.get("id") in antigos else None
+        cid = it.get("id") if it.get("id") in antigos else None
         if cid and antigos[cid]["tipo"] != tipo:
-            # mudar o significado de uma coluna mudaria o status de todas as tarefas dela: crie outra coluna
-            erros[f"coluna.{i}"] = (f"A coluna “{antigos[cid]['nome']}” já é do tipo {TIPOS[antigos[cid]['tipo']]}. "
+            erros[f"coluna.{i}"] = (f"A coluna “{antigos[cid]['nome']}” já é do tipo {tipos[antigos[cid]['tipo']]}. "
                                     "Para outro tipo, crie uma coluna nova.")
         if not cid:
             base = _slug(nome)
@@ -164,17 +163,28 @@ def salvar(db, body, usuario=None) -> dict:
                 cid, k = f"{base}_{k}", k + 1
         usados.add(cid)
         novas.append({"id": cid, "nome": nome, "tipo": tipo,
-                      "cor": item.get("cor") if item.get("cor") in CORES else "cinza", "entrada": bool(item.get("entrada"))})
-    faltando = [TIPOS[t] for t in OBRIGATORIOS if not any(c["tipo"] == t for c in novas)]
+                      "cor": it.get("cor") if it.get("cor") in CORES else "cinza", "entrada": bool(it.get("entrada"))})
+    faltando = [tipos[t] for t in obrigatorios if not any(c["tipo"] == t for c in novas)]
     if faltando:
         erros["colunas"] = "O quadro precisa de pelo menos uma coluna de cada tipo: " + ", ".join(faltando) + "."
     if erros:
-        raise QuadroErro("Corrija as colunas destacadas.", erros)
-    for tipo in TIPOS:                                  # exatamente uma coluna de entrada por tipo
+        raise erro("Corrija as colunas destacadas.", erros)
+    for tipo in tipos:
         do_tipo = [c for c in novas if c["tipo"] == tipo]
-        escolhida = next((c for c in do_tipo if c["entrada"]), do_tipo[0] if do_tipo else None)
+        escolhida = next((c for c in do_tipo if c["entrada"]), do_tipo[0] if do_tipo else None) if entrada else None
         for c in do_tipo:
             c["entrada"] = c is escolhida
+    return novas
+
+
+def salvar(db, body, usuario=None) -> dict:
+    """Grava as colunas (nome, tipo, cor, entrada, ordem). Coluna excluída com tarefas exige um destino do mesmo tipo
+    em `destinos` ({coluna_excluida: coluna_destino}); as tarefas são movidas e a movimentação vai para o histórico."""
+    if not isinstance(body, dict):
+        raise QuadroErro("Dados inválidos.")
+    antigo = load(db)
+    antigos = {c["id"]: c for c in antigo["colunas"]}
+    novas = normalizar_colunas(body.get("colunas"), antigos, TIPOS, OBRIGATORIOS)
     novo = {"colunas": novas}
     ids_novos = {c["id"] for c in novas}
 

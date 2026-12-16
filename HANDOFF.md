@@ -22,6 +22,13 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 
 ## 4. ESTADO ATUAL
 
+### Rodada 33 — Negócios (funil) separado de Tarefas (lista + calendário)
+- **Negócios** (`#negocios`, menu entre Tarefas e Calendário): funil de OPORTUNIDADES comerciais em Kanban. Não é tarefa nem contrato: nada cria/converte tarefas ou contratos. Tabelas novas `negocios` (titulo, cliente_id opcional ON DELETE SET NULL, empresa — guarda o nome do cliente escolhido, contato, valor_centavos, vendedor, etapa, previsao_fechamento, observacoes, fechado_em, criado_por) e `negocios_historico` (só inclusão). Etapas em `configuracoes_sistema` (chave `funil_negocios`), tipos `aberta`/`ganho`/`perdido` (os três obrigatórios). Entrar em ganho/perdido grava `fechado_em` (Brasília); voltar para aberta apaga. Indicadores: total, em negociação (qtd/valor), ganhos, perdidos — com os filtros (responsável, pesquisa). API: `GET/POST /api/negocios`, `GET/PUT/DELETE /api/negocios/<id>`, `POST /api/negocios/<id>/mover`, `GET/PUT /api/configuracoes/negocios`. Código: `clientes/negocios.py`, `static/negocios.js`. Perfil do cliente tem a seção "Negócios" (+ Novo negócio já com o cliente).
+- **Tarefas** deixou de ter o quadro: **Lista | Calendário** (o Calendário do menu é a mesma tela de calendário — sem tela duplicada). Lista com abas por etapa (Todas, Pendente, Em andamento, Em tratamento, Realizada, Não realizada, Cancelada — as etapas configuráveis de antes), pesquisa (cliente, responsável, observações; sem acento) e troca de etapa direto no cartão (`POST /api/visitas/<id>/mover`, mesmo histórico). `GET /api/visitas` aceita `etapa` e `q` e devolve `etapas` na consulta paginada. `/api/visitas/quadro` continua no servidor (sem uso na tela).
+- Diálogo de etapas único (`static/etapas.js`) para tarefas e negócios; validação única no servidor (`quadro.normalizar_colunas`). Configurações → "Etapas de tarefas e negócios".
+- Menu com 8 itens: abaixo de 1240 px some o nome do sistema; abaixo de 960 px só ícones (com dica).
+- **Supabase:** seção 6g de `scripts/supabase_cloudflare.sql` (duas tabelas novas, RLS, `app_clientes` com CRUD em negocios e SELECT/INSERT no histórico). O dev só pode receber este código depois dessas tabelas existirem.
+
 ### Rodada 31 — Finalizar tarefas pelo calendário (horário real)
 - Clique na tarefa no mês do calendário: painel pequeno (cliente, data/hora agendadas, responsável, endereço + Waze,
   Editar, FINALIZAR). Editar abre o diálogo de sempre. No celular o painel fica embaixo da tela.

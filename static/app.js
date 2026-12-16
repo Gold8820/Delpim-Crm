@@ -770,7 +770,7 @@ function wireDelete() {
    Navegação entre telas
    ======================================================================== */
 const VIEWS = { inicio: ["#view-home", "Início"], clientes: ["#view-clients", "Clientes"],
-  tarefas: ["#view-tasks", "Tarefas"], calendario: ["#view-calendar", "Calendário"],
+  tarefas: ["#view-tasks", "Tarefas"], negocios: ["#view-deals", "Negócios"], calendario: ["#view-calendar", "Calendário"],
   relatorios: ["#view-reports", "Relatórios"], importacao: ["#view-import", "Importação"],
   configuracoes: ["#view-config", "Configurações"], cliente: ["#view-profile", "Cliente"] };
 
@@ -800,6 +800,7 @@ async function showView(name, arg = null, params = {}) {
   // (os filtros com listas de vendedores/regiões são completados quando os metadados chegam)
   if (name === "tarefas" && window.abrirTarefas) window.abrirTarefas(params);
   if (name === "calendario" && window.abrirCalendario) window.abrirCalendario();
+  if (name === "negocios" && window.abrirNegocios) window.abrirNegocios(params);
   if (name === "relatorios" && window.abrirRelatorios) window.abrirRelatorios(params);
   if (name === "cliente" && window.abrirPerfilCliente) window.abrirPerfilCliente(+arg);
   // as demais usam os dados da abertura (Início: o painel já vem nela; Clientes/Configurações: metadados)
