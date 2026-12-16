@@ -761,3 +761,9 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .tp-erro:empty { display: none; }
 .tp-erro { margin: 8px 0 0; }
 @media (pointer: coarse) { .tp-acoes .btn { min-height: 40px; } .tp-fechar { min-width: 40px; min-height: 40px; } }
+
+/* "+ mais N" no dia do mês com mais de 3 tarefas (abre o dia com todas) */
+.cal-mais { display: block; border: 0; background: none; padding: 1px 5px; color: var(--primary); font-size: 12px;
+  font-weight: 600; cursor: pointer; text-align: left; }
+.cal-mais:hover { text-decoration: underline; }
+@media (max-width: 640px) { .cal-mais { font-size: 11px; padding: 0 2px; line-height: 1.3; } }

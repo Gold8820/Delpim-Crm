@@ -187,14 +187,16 @@
       ${tipoTag(v)} ${v.hora ? `<b>${esc(v.hora)}</b> ` : ""}${esc(v.cliente_nome)}</button>`;
   }
 
-  function resumoDia(itens, s) {
-    // dia com muitas tarefas: total por tipo (clique abre o dia com a lista completa)
-    const cont = {};
-    for (const v of itens) cont[v.tipo] = (cont[v.tipo] || 0) + 1;
-    const atras = itens.filter((v) => v.atrasada).length;
-    return `<button type="button" class="cal-resumo" data-ver-dia="${s}" title="Ver as ${itens.length} tarefas do dia">
-      ${Object.keys(TIPOS).filter((t) => cont[t]).map((t) => `<span class="tp-${t}">${TIPOS[t].simbolo} ${cont[t]}</span>`).join("")}
-      ${atras ? `<span class="cal-resumo-atras">${atras} atrasada(s)</span>` : ""}</button>`;
+  /* Dia com mais tarefas do que cabem: as 3 primeiras (por horário) e "+ mais N" com o número exato das que
+     não aparecem. O clique abre o dia com todas. Nenhuma tarefa é escondida dos dados nem excluída. */
+  const MAX_CHIPS = 3;
+  function chipsDoDia(itens, s) {
+    const ord = [...itens].sort(ordemDia);
+    if (ord.length <= MAX_CHIPS) return ord.map(chip).join("");
+    const resto = ord.length - MAX_CHIPS;
+    return ord.slice(0, MAX_CHIPS).map(chip).join("")
+      + `<button type="button" class="cal-mais" data-ver-dia="${s}" title="Ver as ${ord.length} tarefas de ${esc(dataBR(s))}"
+          aria-label="Mais ${resto} tarefa(s) em ${esc(dataBR(s))}: ver todas">+ mais ${resto}</button>`;
   }
 
   function htmlMes() {
@@ -212,7 +214,7 @@
       cells += `<div class="cal-dia${fora ? " fora" : ""}${s === cal.hoje ? " hoje" : ""}${itens.length ? " tem" : ""}" data-dia="${s}" role="gridcell" tabindex="0" aria-label="${esc(diaLongo(s))}: ${itens.length} tarefa(s)">
         <div class="cal-dia-top"><span class="num">${d.getDate()}</span>
           <button type="button" class="cal-add" data-add="${s}" aria-label="Adicionar tarefa em ${esc(dataBR(s))}" title="Adicionar tarefa">+</button></div>
-        ${itens.length > 3 ? resumoDia(itens, s) : itens.map(chip).join("")}
+        ${chipsDoDia(itens, s)}
       </div>`;
     }
     return `<div class="cal-grade" role="grid">${DIAS.map((d) => `<div class="cal-semana" role="columnheader">${d}</div>`).join("")}${cells}</div>
