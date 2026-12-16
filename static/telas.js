@@ -69,7 +69,7 @@
 
     $("#home-tela").innerHTML = `
       <section class="kpis kpis-inicio" aria-label="Indicadores">
-        ${kpi("Clientes na carteira", d.total_clientes, "#clientes")}
+        ${kpi("Contratos na carteira", d.total_contratos, "#clientes?contrato=sim", "", "Contratos cadastrados (cada contrato conta uma vez, mesmo com vários por cliente). Abre os clientes com contrato.")}
         ${kpi("Visitas hoje", d.visitas_hoje, "#tarefas?periodo=hoje&tipo=presencial", "", "Visitas presenciais agendadas para hoje")}
         ${kpi("Tarefas pendentes", d.tarefas_pendentes, "#tarefas?periodo=todas", "", "Tarefas agendadas de hoje em diante (todos os tipos)")}
         ${kpi("Visitas atrasadas", d.visitas_atrasadas, "#tarefas?periodo=atrasadas&tipo=presencial", d.visitas_atrasadas ? "alert" : "", "Visitas presenciais agendadas com data passada")}

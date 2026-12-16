@@ -28,7 +28,7 @@ def painel(db) -> dict:
     ref = visitas.hoje()
     hoje = ref.isoformat()
     mes = repo.latest_month(db)
-    total = db.execute("SELECT COUNT(*) FROM clientes").fetchone()[0]
+    total, contratos = db.execute("SELECT (SELECT COUNT(*) FROM clientes) AS clientes, (SELECT COUNT(*) FROM contratos) AS contratos").fetchone()
     por_curva = {c: 0 for c in CURVAS}
     if mes:
         for r in db.execute("SELECT classificacao, COUNT(*) FROM pagamentos_mensais WHERE mes_referencia = %s "
@@ -45,7 +45,7 @@ def painel(db) -> dict:
     hoje_lista = visitas.listar(db, de=hoje, ate=hoje, status="agendada", limite=LIMITE_LISTA)
     alertas = visitas.alertas(db, listas=False)      # o Início usa só os clientes fora do intervalo e totais
     return {
-        "hoje": hoje, "mes": mes, "total_clientes": total,
+        "hoje": hoje, "mes": mes, "total_clientes": total, "total_contratos": contratos,
         "por_curva": por_curva, "sem_valor": max(0, total - sum(por_curva.values())),
         "visitas_hoje": cont["visitas_hoje"], "tarefas_hoje": cont["tarefas_hoje"], "tarefas_pendentes": cont["pendentes"],
         "visitas_atrasadas": cont["visitas_atrasadas"], "tarefas_atrasadas": cont["tarefas_atrasadas"],

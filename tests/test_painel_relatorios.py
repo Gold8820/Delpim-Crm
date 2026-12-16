@@ -117,3 +117,19 @@ def test_lista_sem_campos_extras_mas_ficha_com(client):
     item = client.get("/api/clientes").json["clientes"][0]
     assert "dados_extras" not in item and item["id"] == cid
     assert "dados_extras" in client.get(f"/api/clientes/{cid}").json
+
+
+def test_painel_conta_contratos_e_nao_clientes(client, consulta):
+    """'Contratos na carteira' conta cada contrato (um cliente com vários conta várias vezes) e acompanha
+    inclusões e exclusões; cliente sem contrato não entra."""
+    a = _cliente(client, "1", 1500)
+    b = _cliente(client, "2", 500)
+    _cliente(client, "3")                                # sem contrato
+    assert client.get("/api/painel").json["total_contratos"] == 0
+    for cid, numero in ((a, "C-1"), (a, "C-2"), (b, "C-3")):
+        consulta("INSERT INTO contratos (cliente_id, numero, situacao, criado_em, atualizado_em) "
+                 "VALUES (%s, %s, 'Cancelado', 'x', 'x')", (cid, numero))
+    d = client.get("/api/painel").json
+    assert d["total_contratos"] == 3 and d["total_clientes"] == 3
+    consulta("DELETE FROM contratos WHERE numero = 'C-2'")
+    assert client.get("/api/painel").json["total_contratos"] == 2
