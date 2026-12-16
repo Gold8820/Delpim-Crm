@@ -22,6 +22,18 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 
 ## 4. ESTADO ATUAL
 
+### Rodada 28 — Tarefas sem travar + celular
+- **Bloqueio/tela errada:** resposta atrasada da Lista desenhava por cima do Quadro (e vice-versa) — o desenho agora confere a
+  visualização escolhida. Redesenho no meio de um arrasto (atualização em segundo plano) trocava o HTML e deixava o arrasto
+  preso: agora espera o fim do arrasto (`limparArrasto`, `dragend` no documento, arrasto abandonado expira em 60 s).
+  Trocar de tela fecha qualquer `dialog` aberto (o fundo escuro do modal bloqueia a página). A barra de carregamento de uma
+  área só é tirada pela última busca dela (`box._carga`). `salvando` sempre sai do cartão (`finally`).
+- **Celular (≤760 px):** quadro mostra uma coluna por vez, com abas roláveis (nome + total) e troca deslizando o dedo;
+  "Mover para" em cada cartão. Filtros de Tarefas recolhidos no botão "Filtros (n)".
+- **Toque:** sem `draggable` em telas só de toque; em tablet (várias colunas) segurar ~0,4 s e arrastar move a tarefa
+  (`ligarToque`). Botões pequenos ganham ≥36 px em telas de toque/celular; ações das linhas sempre visíveis.
+- Auditoria (375, 768, 1024 px): nenhuma tela com rolagem horizontal da página; diálogos dentro da tela.
+
 ### Rodada 27 — Tarefas: troca de visualização sem nova consulta
 - Causa da demora: (1) qualquer gravação apagava TODO o cache (`cacheApi.clear()`), então a próxima troca de aba
   buscava tudo de novo com a tela em carregamento; (2) depois de cada arraste o quadro inteiro era buscado de novo;

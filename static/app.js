@@ -96,6 +96,8 @@ async function carregarSecao(url, desenhar, { fresco = 15000, box = null, chave 
   const antes = cacheApi.get(url);
   if (antes) desenhar(antes.data, true);
   if (antes && Date.now() - antes.t < fresco) return antes.data;
+  // a barra de carregamento é da área: com duas buscas seguidas na mesma área, só a última a encerra
+  const marca = box ? (box._carga = (box._carga || 0) + 1) : 0;
   if (box) box.classList.add("carregando");
   try {
     const d = await api(url, { chave });
@@ -107,7 +109,7 @@ async function carregarSecao(url, desenhar, { fresco = 15000, box = null, chave 
     toast(err.message, "error");     // mantém o que já estava na tela, mas avisa que não atualizou
     return antes.data;
   } finally {
-    if (box) box.classList.remove("carregando");
+    if (box && box._carga === marca) box.classList.remove("carregando");
   }
 }
 
@@ -759,6 +761,9 @@ function lerHash() {
 
 async function showView(name, arg = null, params = {}) {
   if (!VIEWS[name]) name = "inicio";
+  // nada aberto de uma tela passa para a outra: janelas (e o fundo escuro que bloqueia a página) e menus fecham
+  document.querySelectorAll("dialog[open]").forEach((dl) => dl.close());
+  document.dispatchEvent(new Event("tela-trocada"));
   const settings = name === "configuracoes";
   for (const [k, [sel]] of Object.entries(VIEWS)) $(sel).hidden = k !== name;
   const menu = name === "cliente" ? "clientes" : name;

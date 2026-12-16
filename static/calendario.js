@@ -303,15 +303,19 @@
       });
       ligarArrasto(box);
     }
+    limparArrasto();
     renderFiltrosTarefas();
     carregarTarefas();
   }
 
   function renderFiltrosTarefas() {
     const f = tk;
+    const ativos = [f.vendedor, f.tipo, f.periodo !== "todas"].filter(Boolean).length;   // celular: filtros recolhidos
     const vis = (k, r) => `<button type="button" class="chip${f.vista === k ? " ativo" : ""}" data-vista-tk="${k}" aria-pressed="${f.vista === k}">${r}</button>`;
     $("#tk-filtros").innerHTML = `
       <div class="chips" role="group" aria-label="Visualização">${vis("lista", "Lista")}${vis("quadro", "Quadro")}</div>
+      <button type="button" class="btn btn-sm tk-filtros-btn" data-tk-filtros aria-expanded="${!!f.filtrosAbertos}">Filtros${ativos ? ` (${ativos})` : ""}</button>
+      <div class="tk-mais${f.filtrosAbertos ? " aberto" : ""}">
       <label class="filter filter-inline"><span>Responsável</span><select id="tk-vendedor"><option value="">Todos</option>
         ${vendedores().map((v) => `<option${v === f.vendedor ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
       <label class="filter filter-inline"><span>Tipo</span><select id="tk-tipo"><option value="">Todos</option>
@@ -320,6 +324,7 @@
         ${PERIODOS.map(([k, r]) => `<option value="${k}"${f.periodo === k ? " selected" : ""}>${r}</option>`).join("")}</select></label>
       ${f.periodo === "personalizado" ? `<label class="filter filter-inline"><span>De</span><input type="date" id="tk-de" value="${esc(f.de)}"></label>
         <label class="filter filter-inline"><span>Até</span><input type="date" id="tk-ate" value="${esc(f.ate)}"></label>` : ""}
+      </div>
       ${f.vista === "quadro" ? `<button type="button" class="btn btn-sm tk-colunas" data-qc-abrir title="Adicionar, renomear, ordenar ou excluir colunas">Colunas do quadro</button>` : ""}`;
   }
 
@@ -329,13 +334,13 @@
     tk.urlAtual = url;
     try {
       await carregarSecao(url, (d) => {
-        if (tk.urlAtual !== url) return;
+        if (tk.urlAtual !== url || tk.vista !== "lista") return;   // resposta atrasada da outra visualização: ignora
         tk.hoje = d.hoje; tk.lista = d.visitas; tk.total = d.total || 0;
         renderTarefas();
       }, { fresco: FRESCO_TAREFAS, box: $("#tk-corpo"), chave: "tarefas" });
       preCarregar(urlQuadro());
     } catch (err) {
-      if (tk.urlAtual !== url) return;
+      if (tk.urlAtual !== url || tk.vista !== "lista") return;
       $("#tk-corpo").innerHTML = `<div class="notice erro">Não foi possível carregar as tarefas: ${esc(err.message)}
         <button type="button" class="btn btn-sm" data-tk-tentar>Tentar de novo</button></div>`;
     }
@@ -384,6 +389,9 @@
     const vt = e.target.closest("[data-vista-tk]");
     if (vt) { tk.vista = vt.dataset.vistaTk; renderFiltrosTarefas(); carregarTarefas(); return; }
     if (e.target.closest("[data-qc-abrir]")) { abrirColunas(); return; }
+    if (e.target.closest("[data-tk-filtros]")) { tk.filtrosAbertos = !tk.filtrosAbertos; renderFiltrosTarefas(); return; }
+    const aba = e.target.closest("[data-kb-aba]");
+    if (aba) { mostrarColuna(aba.dataset.kbAba); return; }
     const mais = e.target.closest("[data-kb-mais]");
     if (mais) { carregarMaisColuna(mais.dataset.kbMais, mais); return; }
     if (e.target.closest(".kb-mover")) return;
@@ -400,7 +408,10 @@
 
   /* --------------------------------------------------------------- quadro (Kanban) */
   // colunas personalizáveis (Configurações do quadro); o tipo da coluna define o status gravado na tarefa
-  const quadro = { cfg: null, dados: null, url: "", arrasto: null };
+  const quadro = { cfg: null, dados: null, url: "", arrasto: null, aba: null, redesenhar: false };
+  // celular: uma coluna por vez (abas + deslizar). Tela de toque sem mouse: sem arrastar nativo (usa toque longo)
+  const umaColuna = () => matchMedia("(max-width: 760px)").matches;
+  const soToque = () => matchMedia("(hover: none) and (pointer: coarse)").matches;
   const FRESCO_TAREFAS = 60000;   // dados das tarefas valem 60 s; gravações feitas aqui já atualizam na hora
   const TIPOS_COLUNA = { aberta: "Em aberto", concluida: "Concluída", cancelada: "Cancelada", nao_realizada: "Não realizada" };
   const CORES = { cinza: "Cinza", azul: "Azul", verde: "Verde", amarelo: "Amarelo", laranja: "Laranja", vermelho: "Vermelho", roxo: "Roxo" };
@@ -452,7 +463,7 @@
       }, { fresco: FRESCO_TAREFAS, box: $("#tk-corpo"), chave: "tarefas" });
       preCarregar(urlTarefas());
     } catch (err) {
-      if (quadro.url !== url) return;
+      if (quadro.url !== url || tk.vista !== "quadro") return;
       $("#tk-corpo").innerHTML = `<div class="notice erro">Não foi possível carregar o quadro: ${esc(err.message)}
         <button type="button" class="btn btn-sm" data-tk-tentar>Tentar de novo</button></div>`;
     }
@@ -464,8 +475,8 @@
   }
 
   function cartaoKb(v) {
-    return `<article class="kb-card${v.atrasada ? " atrasada" : ""}" data-kb="${v.id}" draggable="true" tabindex="0"
-        title="Arraste para outra coluna ou clique para ver os detalhes">
+    return `<article class="kb-card${v.atrasada ? " atrasada" : ""}" data-kb="${v.id}"${soToque() ? "" : " draggable=\"true\""} tabindex="0"
+        title="${soToque() ? "Toque para ver os detalhes" : "Arraste para outra coluna ou clique para ver os detalhes"}">
       <div class="kb-l1">${tipoTag(v)} <b>${esc(v.tipo_rotulo || rotuloTipo(v.tipo))}</b>${v.atrasada ? ` <span class="vis-status st-atrasada">Atrasada</span>` : ""}</div>
       <div class="kb-cliente">${esc(v.cliente_nome)}</div>
       <div class="kb-meta"><span title="Prazo">${ICO.cal} ${esc(dataBR(v.data))}${v.hora ? ` ${esc(v.hora)}` : ""}</span>
@@ -477,14 +488,46 @@
   function renderQuadro() {
     const d = quadro.dados;
     if (!d) return;
+    // trocar o HTML no meio de um arrasto deixaria o arrasto "preso" (o cartão de origem some): redesenha ao soltar
+    // (um arrasto "abandonado" — cartão fora da tela ou parado há mais de 1 min — não segura o quadro)
+    if (quadro.arrasto && quadro.arrasto.el.isConnected && Date.now() - quadro.arrasto.t < 60000) { quadro.redesenhar = true; return; }
+    if (quadro.arrasto) { quadro.arrasto.el.classList.remove("arrastando"); $$(".kb-fantasma").forEach((f) => f.remove()); quadro.arrasto = null; }
+    quadro.redesenhar = false;
     const total = d.colunas.reduce((s, c) => s + c.total, 0);
     $("#tk-sub").textContent = `${total.toLocaleString("pt-BR")} tarefa(s) no quadro`;
-    $("#tk-corpo").innerHTML = d.colunas.length ? `<div class="kanban">${d.colunas.map((c) => `
-      <section class="kb-col" data-col="${esc(c.id)}" aria-label="${esc(c.nome)}">
+    if (!d.colunas.length) { $("#tk-corpo").innerHTML = `<p class="muted cal-vazio">Nenhuma coluna para a situação escolhida.</p>`; return; }
+    if (!d.colunas.some((c) => c.id === quadro.aba)) quadro.aba = d.colunas[0].id;
+    const antigo = $("#tk-corpo .kanban");
+    const rolagem = antigo ? { x: antigo.scrollLeft, listas: Object.fromEntries($$("#tk-corpo .kb-lista").map((l) => [l.dataset.col, l.scrollTop])) } : null;
+    $("#tk-corpo").innerHTML = `<div class="kb-abas" role="tablist" aria-label="Colunas do quadro">${d.colunas.map((c) => `
+        <button type="button" role="tab" class="kb-aba${c.id === quadro.aba ? " ativa" : ""}" data-kb-aba="${esc(c.id)}" aria-selected="${c.id === quadro.aba}">
+          <i class="kb-cor cor-${esc(c.cor)}"></i>${esc(c.nome)} <span data-total="${esc(c.id)}">${c.total.toLocaleString("pt-BR")}</span></button>`).join("")}</div>
+      <div class="kanban">${d.colunas.map((c) => `
+      <section class="kb-col${c.id === quadro.aba ? " ativa" : ""}" data-col="${esc(c.id)}" aria-label="${esc(c.nome)}">
         <header class="kb-cab"><i class="kb-cor cor-${esc(c.cor)}"></i><b>${esc(c.nome)}</b><span class="kb-total" data-total="${esc(c.id)}">${c.total.toLocaleString("pt-BR")}</span></header>
         <div class="kb-lista" data-col="${esc(c.id)}" data-tipo="${esc(c.tipo)}">${c.visitas.map(cartaoKb).join("") || `<p class="kb-vazio">Nenhuma tarefa</p>`}</div>
         ${c.total > c.visitas.length ? `<button type="button" class="btn btn-sm kb-mais" data-kb-mais="${esc(c.id)}">Carregar mais (${(c.total - c.visitas.length).toLocaleString("pt-BR")})</button>` : ""}
-      </section>`).join("")}</div>` : `<p class="muted cal-vazio">Nenhuma coluna para a situação escolhida.</p>`;
+      </section>`).join("")}</div>`;
+    if (rolagem) {
+      $("#tk-corpo .kanban").scrollLeft = rolagem.x;
+      $$("#tk-corpo .kb-lista").forEach((l) => { if (rolagem.listas[l.dataset.col]) l.scrollTop = rolagem.listas[l.dataset.col]; });
+    }
+  }
+
+  /* Celular: mostra uma coluna por vez; troca pelas abas ou deslizando o dedo para os lados. */
+  function mostrarColuna(id) {
+    if (!quadro.dados || !colunaDoQuadro(id)) return;
+    quadro.aba = id;
+    $$("#tk-corpo .kb-aba").forEach((b) => { const on = b.dataset.kbAba === id; b.classList.toggle("ativa", on); b.setAttribute("aria-selected", on); });
+    $$("#tk-corpo .kb-col").forEach((c) => c.classList.toggle("ativa", c.dataset.col === id));
+    const aba = $(`#tk-corpo .kb-aba[data-kb-aba="${CSS.escape(id)}"]`);
+    if (aba) aba.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  function colunaVizinha(passo) {
+    const ids = quadro.dados ? quadro.dados.colunas.map((c) => c.id) : [];
+    const i = ids.indexOf(quadro.aba) + passo;
+    if (i >= 0 && i < ids.length) mostrarColuna(ids[i]);
   }
 
   const visitaDoQuadro = (id) => quadro.dados && quadro.dados.colunas.flatMap((c) => c.visitas).find((v) => v.id === id);
@@ -494,8 +537,7 @@
     const c = colunaDoQuadro(colId);
     if (!c) return;
     c.total += delta;
-    const el = $(`[data-total="${CSS.escape(colId)}"]`);
-    if (el) el.textContent = c.total.toLocaleString("pt-BR");
+    $$(`[data-total="${CSS.escape(colId)}"]`).forEach((el) => { el.textContent = c.total.toLocaleString("pt-BR"); });
   }
 
   /* Move: o cartão vai para a coluna nova já marcado como "salvando"; se a gravação falhar, volta para onde estava
@@ -522,7 +564,9 @@
       if (!el) renderQuadro();
       return;
     }
-    aplicarMovida(r.visita, de, destino, el);
+    try { aplicarMovida(r.visita, de, destino, el); }
+    catch (err) { console.error(err); renderQuadro(); }      // gravou; se o redesenho parcial falhar, refaz o quadro todo
+    finally { if (el) el.classList.remove("salvando"); }
   }
 
   /* Depois de gravar: o cartão passa a mostrar o estado devolvido pelo servidor (status, etapa, atraso) e os dados
@@ -547,20 +591,27 @@
     }
   }
 
+  /* Encerra qualquer arrasto (mouse ou toque) e aplica um redesenho que ficou esperando. Chamado ao soltar, ao
+     cancelar e ao sair da tela: nenhum estado de arrasto sobrevive a uma troca de aba. */
+  function limparArrasto() {
+    if (quadro.arrasto && quadro.arrasto.el) quadro.arrasto.el.classList.remove("arrastando");
+    $$(".kb-lista.alvo").forEach((l) => l.classList.remove("alvo"));
+    $$(".kb-fantasma").forEach((f) => f.remove());
+    quadro.arrasto = null;
+    if (quadro.redesenhar && tk.vista === "quadro") renderQuadro();
+  }
+
   function ligarArrasto(box) {
     box.addEventListener("dragstart", (e) => {
       const card = e.target.closest(".kb-card");
       if (!card) return;
-      quadro.arrasto = { id: +card.dataset.kb, el: card };
+      quadro.arrasto = { id: +card.dataset.kb, el: card, t: Date.now() };
       e.dataTransfer.effectAllowed = "move";
       e.dataTransfer.setData("text/plain", card.dataset.kb);
       requestAnimationFrame(() => card.classList.add("arrastando"));
     });
-    box.addEventListener("dragend", () => {
-      if (quadro.arrasto) quadro.arrasto.el.classList.remove("arrastando");
-      $$(".kb-lista.alvo").forEach((l) => l.classList.remove("alvo"));
-      quadro.arrasto = null;
-    });
+    // no documento (não no quadro): se o cartão sair da tela durante o arrasto, o fim ainda é recebido
+    document.addEventListener("dragend", () => { if (quadro.arrasto) limparArrasto(); });
     box.addEventListener("dragover", (e) => {
       const lista = e.target.closest(".kb-lista");
       if (!lista || !quadro.arrasto) return;
@@ -573,12 +624,77 @@
       const lista = e.target.closest(".kb-lista");
       if (!lista || !quadro.arrasto) return;
       e.preventDefault();
-      lista.classList.remove("alvo");
       const { id, el } = quadro.arrasto;
-      el.classList.remove("arrastando");
-      quadro.arrasto = null;
-      moverTarefa(id, lista.dataset.col, el);
+      limparArrasto();
+      moverTarefa(id, lista.dataset.col, el.isConnected ? el : null);
     });
+    ligarToque(box);
+  }
+
+  /* Toque: no celular (uma coluna) desliza entre colunas; em tablet (várias colunas) segurar o cartão ~0,4 s e
+     arrastar move a tarefa. Em qualquer tela de toque a lista "Mover para" do cartão também troca a coluna. */
+  function ligarToque(box) {
+    let espera = null, ini = null, fantasma = null, semClique = 0;
+    const cancelarEspera = () => { clearTimeout(espera); espera = null; };
+    const posicionar = (x, y) => {
+      if (!fantasma) return;
+      fantasma.style.transform = `translate(${x - fantasma.offsetWidth / 2}px, ${y - 24}px)`;
+      const alvo = document.elementFromPoint(x, y);
+      const lista = alvo && alvo.closest(".kb-lista");
+      $$(".kb-lista.alvo").forEach((l) => l !== lista && l.classList.remove("alvo"));
+      if (lista) lista.classList.add("alvo");
+      const kb = $("#tk-corpo .kanban");          // perto da borda: rola o quadro para alcançar as outras colunas
+      if (kb) { if (x < 40) kb.scrollLeft -= 14; else if (x > innerWidth - 40) kb.scrollLeft += 14; }
+      quadro.arrasto.alvo = lista ? lista.dataset.col : null;
+    };
+    box.addEventListener("touchstart", (e) => {
+      cancelarEspera();
+      if (e.touches.length !== 1 || !$("#tk-corpo .kanban")) return;
+      const p = e.touches[0];
+      ini = { x: p.clientX, y: p.clientY, t: Date.now() };
+      const card = e.target.closest(".kb-card");
+      if (!card || umaColuna() || e.target.closest("select, button, a, input")) return;
+      espera = setTimeout(() => {
+        espera = null;
+        quadro.arrasto = { id: +card.dataset.kb, el: card, alvo: null, t: Date.now() };
+        card.classList.add("arrastando");
+        fantasma = card.cloneNode(true);
+        fantasma.className = "kb-card kb-fantasma";
+        fantasma.style.width = `${card.offsetWidth}px`;
+        document.body.appendChild(fantasma);
+        posicionar(ini.x, ini.y);
+        if (navigator.vibrate) navigator.vibrate(12);
+      }, 400);
+    }, { passive: true });
+    box.addEventListener("touchmove", (e) => {
+      const p = e.touches[0];
+      if (espera && ini && Math.hypot(p.clientX - ini.x, p.clientY - ini.y) > 8) cancelarEspera();   // é rolagem
+      if (!fantasma || !quadro.arrasto) return;
+      e.preventDefault();                       // durante o arrasto o dedo não rola a página
+      posicionar(p.clientX, p.clientY);
+    }, { passive: false });
+    const soltar = (e, valer) => {
+      cancelarEspera();
+      if (!fantasma || !quadro.arrasto) {
+        // celular: deslizar para os lados troca de coluna
+        const p = e.changedTouches && e.changedTouches[0];
+        if (valer && p && ini && umaColuna() && e.target.closest(".kanban") && Date.now() - ini.t < 600) {
+          const dx = p.clientX - ini.x, dy = p.clientY - ini.y;
+          if (Math.abs(dx) > 60 && Math.abs(dx) > 1.5 * Math.abs(dy)) colunaVizinha(dx < 0 ? 1 : -1);
+        }
+        return;
+      }
+      const { id, el, alvo } = quadro.arrasto;
+      fantasma = null;
+      semClique = Date.now();
+      limparArrasto();
+      if (valer && alvo) moverTarefa(id, alvo, el.isConnected ? el : null);
+    };
+    box.addEventListener("touchend", (e) => soltar(e, true));
+    box.addEventListener("touchcancel", (e) => soltar(e, false));
+    // o toque que encerra um arrasto não abre o cartão; o toque longo não abre o menu do navegador
+    box.addEventListener("click", (e) => { if (Date.now() - semClique < 450) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+    box.addEventListener("contextmenu", (e) => { if (soToque() && e.target.closest(".kb-card")) e.preventDefault(); });
   }
 
   async function carregarMaisColuna(colId, btn) {

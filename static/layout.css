@@ -613,12 +613,38 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
   border-radius: 8px; margin-top: 6px; font-size: 13px; }
 .qc-removida.pendente { border-color: #e5484d; background: #fdf1f1; }
 .qc-removida select { width: auto; margin-left: 6px; }
+.kb-abas { display: none; }
+.tk-mais { display: contents; }
+.tk-filtros-btn { display: none; }
+.kb-fantasma { position: fixed; left: 0; top: 0; z-index: 900; pointer-events: none; opacity: .92;
+  box-shadow: 0 8px 24px rgba(16, 24, 40, .18); }
+/* telas de toque: "Mover para" sempre à mão; o toque longo não seleciona texto */
+@media (hover: none) and (pointer: coarse) {
+  .kb-card { cursor: pointer; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .kb-mover { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .kb-mover select { flex: 1; min-height: 36px; padding: 4px 6px; font-size: 13px; }
+}
+/* celular: uma coluna por vez, com abas roláveis (nome + total) e troca deslizando o dedo */
 @media (max-width: 760px) {
-  .kanban { grid-auto-flow: row; grid-auto-columns: auto; overflow-x: visible; }
-  .kb-col { max-height: none; }
+  .tk-filtros-btn { display: inline-flex; }
+  .tk-mais { display: none; flex-basis: 100%; flex-wrap: wrap; gap: 8px 12px; }
+  .tk-mais.aberto { display: flex; }
+  .tk-mais .filter-inline { flex: 1 1 140px; }
+  .kb-abas { display: flex; gap: 6px; overflow-x: auto; margin: 0 -2px 10px; padding: 2px 2px 6px; scrollbar-width: none; }
+  .kb-abas::-webkit-scrollbar { display: none; }
+  .kb-aba { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px;
+    border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font: inherit; font-size: 13px;
+    color: var(--text); cursor: pointer; white-space: nowrap; }
+  .kb-aba span { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .kb-aba.ativa { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+  .kanban { display: block; overflow: visible; padding: 0; }
+  .kb-col { display: none; max-height: none; }
+  .kb-col.ativa { display: flex; }
+  .kb-cab { display: none; }
+  .kb-lista { overflow: visible; }
   .kb-card { cursor: pointer; }
   .kb-mover { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin-top: 2px; }
-  .kb-mover select { flex: 1; padding: 4px 6px; font-size: 12.5px; }
+  .kb-mover select { flex: 1; min-height: 36px; padding: 4px 6px; font-size: 13px; }
 }
 .vis-hist { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 3px; font-size: 12.5px; max-height: 140px; overflow-y: auto; }
 
@@ -642,3 +668,13 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .cli-card-dl dd { margin: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cli-card .tag-sem { align-self: flex-start; margin: 2px 0 0; }
 @media (max-width: 760px) { .cli-cards { grid-template-columns: 1fr; padding: 10px; } }
+
+/* Rodada 28 — alvos de toque: em celular e telas de toque, botões pequenos ganham altura mínima de ~36 px */
+@media (max-width: 760px), (hover: none) and (pointer: coarse) {
+  .chip, .tab, .btn-sm { min-height: 36px; }
+  .icon-btn { min-width: 36px; min-height: 36px; display: inline-grid; place-items: center; }
+  .row-actions .icon-btn, .cli-card .icon-btn { min-width: 36px; min-height: 36px; }
+  button.link { min-height: 32px; padding: 4px 2px; }
+  .cal-add { width: 28px; height: 28px; opacity: 1; }
+  .row-actions { opacity: 1; }   /* sem mouse não existe "passar por cima": as ações ficam sempre visíveis */
+}
