@@ -329,6 +329,9 @@ def conta(db, usuario: str | None) -> dict | None:
 
 
 def estado_tela(db, usuario: str | None) -> dict:
+    if not configurado():           # sem os segredos não há conta a mostrar (nem consulta às tabelas do Google)
+        return {"configurado": False, "usuario": usuario, "conta": None, "vendedores": [], "opcoes_lembrete": [],
+                "lembretes_padrao": LEMBRETES_PADRAO, "duracoes": list(DURACOES), "max_lembretes": MAX_LEMBRETES}
     vendedores = [r[0] for r in db.execute(
         "SELECT DISTINCT vendedor FROM (SELECT vendedor FROM visitas UNION SELECT vendedor FROM clientes) x "
         "WHERE coalesce(btrim(vendedor), '') <> '' ORDER BY 1").fetchall()]

@@ -143,6 +143,11 @@ def _inteiro(valor, faixa, rotulo, obrigatorio=False):
 
 
 def load_config(db) -> dict:
+    from .db import lembrar
+    return lembrar(db, "config_visitas", "configuracoes_sistema", lambda: _load_config(db))
+
+
+def _load_config(db) -> dict:
     row = db.execute("SELECT valor FROM configuracoes_sistema WHERE chave = %s", (CHAVE_CONFIG,)).fetchone()
     salvo = _json_obj(row["valor"]) if row else {}
     tipos_salvos = salvo.get("tipos") if isinstance(salvo.get("tipos"), dict) else {}
@@ -247,7 +252,11 @@ def curvas_atuais(db, cliente_ids=None) -> dict[int, str]:
         if not cliente_ids:
             return {}
         sql += " AND cliente_id = ANY(%s)"
-        params.append(list(cliente_ids))
+        params.append(sorted(set(cliente_ids)))
+    if cliente_ids is not None and len(params[1]) <= 50:   # salvar/listar poucos clientes: a mesma pergunta se repete
+        from .db import lembrar
+        return lembrar(db, ("curvas", mes, tuple(params[1])), "pagamentos_mensais",
+                       lambda: {r[0]: r[1] for r in db.execute(sql, params).fetchall()})
     return {r[0]: r[1] for r in db.execute(sql, params).fetchall()}
 
 
@@ -279,8 +288,9 @@ def _serializar(db, rows, cfg_quadro=None) -> list[dict]:
     tipos = load_config(db)["tipos"]
     cfg_quadro = cfg_quadro or (quadro.load(db) if rows else None)
     ref = hoje()
-    from .google_agenda import estados_visitas      # situação no Google Agenda (só responsáveis com conta ligada)
-    google = estados_visitas(db, [r["id"] for r in rows]) if rows else {}
+    from .google_agenda import configurado, estados_visitas   # situação no Google Agenda (contas ligadas)
+    # sem a integração configurada (segredos do Worker) não existe conta ligada: nenhuma consulta a mais
+    google = estados_visitas(db, [r["id"] for r in rows]) if rows and configurado() else {}
     out = []
     for r in rows:
         d = _serialize(r, curvas, ref, tipos)
@@ -290,6 +300,10 @@ def _serializar(db, rows, cfg_quadro=None) -> list[dict]:
                  etapa_cor=col["cor"] if col else None)
         out.append(d)
     return out
+
+
+def serializar_uma(db, row) -> dict:
+    return _serializar(db, [row])[0]
 
 
 def get(db, visita_id: int):
@@ -448,13 +462,13 @@ def criar(db, body: dict) -> int:
     return novo
 
 
-def atualizar(db, visita_id: int, body: dict, reabrir: bool = False) -> None:
+def atualizar(db, visita_id: int, body: dict, reabrir: bool = False, atual=None) -> None:
     """`reabrir`: só pelo quadro (Kanban) — a tarefa realizada pode voltar para uma etapa em aberto/cancelada.
     A data da realização sai da tarefa, a última visita do cliente é recalculada pelas visitas que continuam
     realizadas e a mudança fica registrada em visitas_historico (data e usuário)."""
     if not isinstance(body, dict):
         raise VisitaErro("Dados inválidos.")
-    atual = get(db, visita_id)
+    atual = atual if atual is not None else get(db, visita_id)     # quem chama já leu a tarefa: não lê de novo
     if atual is None:
         raise VisitaErro("Tarefa não encontrada.", status=404)
     if "cliente_id" in body and body["cliente_id"] not in (None, "") and int(body["cliente_id"]) != atual["cliente_id"]:
@@ -567,7 +581,8 @@ def sincronizar(db, cliente_ids=None) -> dict:
 
 # --------------------------------------------------------------------------- alertas
 
-def alertas(db) -> dict:
+def alertas(db, listas: bool = True) -> dict:
+    """`listas=False` (página inicial): sem as listas de próximas/atrasadas, que o Início não mostra."""
     cfg = load_config(db)
     ref = hoje()
     hoje_s = ref.isoformat()
@@ -577,12 +592,12 @@ def alertas(db) -> dict:
         return _serializar(db, db.execute(_SELECT + "WHERE " + where + " ORDER BY v.data, v.hora NULLS FIRST LIMIT %s",
                                           params + [LIMITE_ALERTAS]).fetchall())
 
-    proximas = lista("v.status = 'agendada' AND v.data >= %s AND v.data <= %s", [hoje_s, ate])
-    atrasadas = lista("v.status = 'agendada' AND v.data < %s", [hoje_s])
-    total_atrasadas = db.execute("SELECT COUNT(*) FROM visitas WHERE status = 'agendada' AND data < %s",
-                                 (hoje_s,)).fetchone()[0]
-    total_proximas = db.execute("SELECT COUNT(*) FROM visitas WHERE status = 'agendada' AND data >= %s AND data <= %s",
-                                (hoje_s, ate)).fetchone()[0]
+    proximas = lista("v.status = 'agendada' AND v.data >= %s AND v.data <= %s", [hoje_s, ate]) if listas else []
+    atrasadas = lista("v.status = 'agendada' AND v.data < %s", [hoje_s]) if listas else []
+    tot = db.execute("SELECT COUNT(*) FILTER (WHERE data < %(h)s) AS atrasadas, "
+                     "COUNT(*) FILTER (WHERE data >= %(h)s AND data <= %(a)s) AS proximas "
+                     "FROM visitas WHERE status = 'agendada'", {"h": hoje_s, "a": ate}).fetchone()
+    total_atrasadas, total_proximas = tot["atrasadas"], tot["proximas"]
     curvas = curvas_atuais(db)
     sem_visita = []
     if cfg["meses_sem_visita"]:

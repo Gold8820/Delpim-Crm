@@ -588,7 +588,7 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .kb-card.atrasada { border-left: 3px solid #d14343; }
 .kb-card.travada { cursor: pointer; }
 .kb-card.arrastando { opacity: .45; }
-.kb-card.salvando { opacity: .6; pointer-events: none; }
+.kb-card.salvando, .tarefa.salvando { opacity: .6; pointer-events: none; }
 .kb-l1 { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .kb-cliente { font-weight: 600; overflow-wrap: anywhere; }
 .kb-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--muted); font-size: 12px; }

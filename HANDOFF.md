@@ -22,6 +22,25 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 
 ## 4. ESTADO ATUAL
 
+### Rodada 30 — Auditoria de desempenho (salvar tarefas, consultas por requisição)
+- Causa principal: cada consulta SQL é uma ida e volta Worker→Hyperdrive→Supabase (us-east-2). Salvar uma tarefa
+  fazia 28 consultas (mover no quadro: 30), lendo a mesma tarefa 7× e a mesma configuração 7×, e devolvia o histórico
+  inteiro do cliente. Agora 9 (mover: 11) e a resposta tem ~0,9 KB (era ~8,7 KB).
+- `db.Conexao` (get_db): memória por requisição de leituras repetidas — `lembrar(db, chave, tabela, calcular)`.
+  Apagada por INSERT/UPDATE que cite a tabela; DELETE, DDL, cursor() e rollback apagam tudo. Devolve cópia.
+  Usada em visitas.load_config, quadro.load, repository.latest_month, curvas_atuais (≤50 ids), _valores_distintos.
+- Respostas de salvar tarefa: só `visita`; `cliente` (resumo + histórico) só com `?resumo=1` (ficha do cliente).
+- /api/meta: 6 consultas DISTINCT viraram 1 (UNION ALL) — eram as mais caras no pg_stat_statements do Supabase.
+  Início: alertas(listas=False) (sem listas que a tela não mostra). Contagens de alertas numa consulta só.
+- Tela Tarefas: editar fecha o diálogo na hora, o cartão fica "salvando" (sem clique) até o servidor confirmar; falha
+  → cartão volta e o diálogo reabre com o que foi digitado e o erro. Clique duplo/Enter: uma gravação só. Depois de
+  gravar, a tarefa entra no lugar no quadro/lista guardados e só a visualização aberta confere com o banco.
+  Antes: o quadro redesenhava a versão VELHA por ~1 ida e volta e buscava quadro + lista + Google.
+- Envio ao Google após gravar só quando /api/meta diz `google_agenda: true` (integração configurada).
+- Sem a integração configurada, as listas e a tela Integrações não tocam nas tabelas google_* (o código pode ir para
+  o dev antes da migração 6e). PUT/DELETE /api/integracoes/google → 409 sem configuração.
+- Testes: tests/test_desempenho.py (orçamento de consultas ao salvar, resposta do mover, memória da requisição).
+
 ### Rodada 29 — Waze e Google Agenda
 - **Waze** (`google_agenda.endereco`): link oficial `https://www.waze.com/ul` — coordenadas válidas (dentro do Brasil,
   não 0,0) com `ll=`; senão endereço completo (logradouro, número, bairro, cidade, UF, CEP) com `q=`. Falta

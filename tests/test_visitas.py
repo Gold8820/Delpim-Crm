@@ -46,7 +46,7 @@ def nova(client, cid, data, status="agendada", esperado=201, **kw):
 
 
 def editar(client, vid, esperado=200, **kw):
-    r = client.put(f"/api/visitas/{vid}", json=kw)
+    r = client.put(f"/api/visitas/{vid}?resumo=1", json=kw)
     assert r.status_code == esperado, r.json
     return r.json
 
@@ -278,7 +278,7 @@ def test_so_visita_presencial_atualiza_a_ultima_visita(client, consulta):
 def test_data_de_realizacao_informada(client):
     cid = cliente(client, "1")
     v = nova(client, cid, "2026-12-07")["visita"]
-    r = client.put(f"/api/visitas/{v['id']}", json={"status": "realizada", "realizada_em": "2026-12-30"})
+    r = client.put(f"/api/visitas/{v['id']}?resumo=1", json={"status": "realizada", "realizada_em": "2026-12-30"})
     assert r.status_code == 400 and "futura" in r.json["campos"]["realizada_em"]
     d = editar(client, v["id"], status="realizada", realizada_em="2026-12-06")
     assert d["cliente"]["ultima_visita_realizada"] == "2026-12-06"

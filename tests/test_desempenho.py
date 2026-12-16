@@ -54,3 +54,67 @@ def test_visitas_tela_traz_alertas_e_pagina(client):
     assert set(d["tipos"]) >= {"presencial", "whatsapp", "homio"}
     sem_pagina = client.get("/api/visitas/tela?status=agendada").json
     assert "total" not in sem_pagina and len(sem_pagina["visitas"]) == len(todas)
+
+
+# --------------------------------------------------------------------------- auditoria: salvar tarefa (rodada 30)
+
+class _Contador:
+    """Conta as consultas da requisição (envolve a conexão aberta por get_db)."""
+
+    def __init__(self, monkeypatch):
+        from clientes import db as dbmod
+        self.sqls = []
+        original = dbmod.connect
+
+        def connect(*a, **k):
+            conn = original(*a, **k)
+            execute = conn.execute
+
+            def contar(sql, params=None):
+                self.sqls.append(" ".join(str(sql).split()) + f" {params!r}")
+                return execute(sql, params)
+            conn.execute = contar
+            return conn
+        monkeypatch.setattr(dbmod, "connect", connect)
+
+
+def test_salvar_tarefa_faz_poucas_consultas_e_nao_repete_leituras(client, monkeypatch):
+    cid = _cliente(client, "20", 1500)
+    v = client.post("/api/visitas", json={"cliente_id": cid, "data": "2026-12-10", "vendedor": "Ana"}).json["visita"]
+    cont = _Contador(monkeypatch)
+    r = client.put(f"/api/visitas/{v['id']}", json={"observacoes": "ligar antes"})
+    assert r.status_code == 200 and r.json["visita"]["observacoes"] == "ligar antes"
+    assert "cliente" not in r.json                       # o histórico do cliente só vai com ?resumo=1
+    cfg = [s for s in cont.sqls if "FROM configuracoes_sistema" in s]
+    assert len(cfg) == len(set(cfg)), cfg                 # cada configuração lida uma vez só
+    assert len(cont.sqls) <= 10, cont.sqls                # eram 28 antes da auditoria
+    cont.sqls.clear()
+    r = client.post(f"/api/visitas/{v['id']}/mover", json={"etapa": "em_andamento"})
+    assert r.status_code == 200 and r.json["visita"]["etapa_id"] == "em_andamento"
+    assert len(cont.sqls) <= 12, cont.sqls                # eram 30
+
+
+def test_resposta_do_mover_traz_o_que_ficou_gravado(client):
+    """A resposta reaproveita a tarefa lida depois da gravação: precisa refletir etapa/ajuste gravados por último."""
+    cid = _cliente(client, "21", 1500)
+    v = client.post("/api/visitas", json={"cliente_id": cid, "data": "2026-12-10", "vendedor": "Ana"}).json["visita"]
+    r = client.post(f"/api/visitas/{v['id']}/mover", json={"etapa": "em_tratamento"}).json["visita"]
+    lida = [x for x in client.get("/api/visitas?pagina=1&por_pagina=50").json["visitas"] if x["id"] == v["id"]][0]
+    assert {k: r[k] for k in ("etapa_id", "status", "ajustada")} == {k: lida[k] for k in ("etapa_id", "status", "ajustada")}
+
+
+def test_memoria_da_requisicao_esquece_ao_gravar(app):
+    """Leitura lembrada na requisição deixa de valer quando alguém grava na tabela de que ela depende."""
+    from clientes import db as dbmod
+    with app.test_request_context("/"):
+        db = dbmod.get_db()
+        assert visitas.load_config(db)["dias_proximas"] == 7
+        db.execute("INSERT INTO configuracoes_sistema (chave, valor, atualizado_em) VALUES (%s, %s::jsonb, now()) "
+                   "ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor",
+                   (visitas.CHAVE_CONFIG, '{"dias_proximas": 3}'))
+        assert visitas.load_config(db)["dias_proximas"] == 3
+        c = visitas.load_config(db)
+        c["dias_proximas"] = 99                            # quem recebe pode alterar a cópia...
+        assert visitas.load_config(db)["dias_proximas"] == 3   # ...sem mudar a lembrança
+        db.rollback()
+        assert visitas.load_config(db)["dias_proximas"] == 7   # desfeito: lê de novo

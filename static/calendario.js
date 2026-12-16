@@ -299,7 +299,7 @@
 
   function cartao(v) {
     const pend = v.status === "agendada";
-    return `<article class="tarefa${v.atrasada ? " atrasada" : ""}${v.status !== "agendada" ? " fechada" : ""}">
+    return `<article class="tarefa${v.atrasada ? " atrasada" : ""}${v.status !== "agendada" ? " fechada" : ""}${emGravacao.has(v.id) ? " salvando" : ""}" data-tarefa="${v.id}">
       <div class="tarefa-ico tp-${esc(v.tipo)}" aria-hidden="true">${TIPOS[v.tipo] ? TIPOS[v.tipo].simbolo : ""}</div>
       <div class="tarefa-info">
         <div class="tarefa-linha1"><b>${esc(v.tipo_rotulo || rotuloTipo(v.tipo))}</b> ${etapaPill(v)} ${googlePill(v)}${v.origem === "automatica" ? ` <span class="muted tarefa-auto">automática${v.ajustada ? " · ajustada" : ""}</span>` : ""}</div>
@@ -442,7 +442,7 @@
 
   function abrirCartao(id) {
     const v = visitaDoQuadro(id);
-    if (v) editarVisita(id, () => carregarTarefas(), v);
+    if (v) editarVisita(id, null, v);        // ao salvar, a tela Tarefas aplica a tarefa gravada (aplicarSalva)
   }
 
   function onTarefas(e) {
@@ -461,7 +461,7 @@
     const gt = e.target.closest("[data-g-tentar]");
     if (gt) { tentarGoogle(gt); return; }
     const fin = e.target.closest("[data-finalizar]");
-    if (fin) { finalizar(fin, tk.lista, carregarTarefas); return; }
+    if (fin) { finalizar(fin, tk.lista, (d, antiga) => aplicarSalva(d.visita, antiga)); return; }
     const pag = e.target.closest("[data-tf-pag]");
     if (pag) { tk.pagina += +pag.dataset.tfPag; carregarTarefas(); $("#view-tasks").scrollIntoView({ block: "start" }); return; }
     const vis = e.target.closest("[data-visita]");
@@ -510,7 +510,9 @@
 
   /* A outra visualização (lista/quadro) é buscada em segundo plano depois que a atual aparece: trocar fica imediato. */
   function preCarregar(url) {
-    if (cacheIdade(url) < FRESCO_TAREFAS) return;
+    // só a PRIMEIRA vez (troca instantânea). Depois de gravar, a outra visualização já recebeu a tarefa no lugar e
+    // confere com o banco quando for aberta: antes, cada salvamento buscava as duas visualizações.
+    if (cacheApi.has(url)) return;
     api(url, { chave: "tarefas-pre" }).catch(() => {});
   }
 
@@ -538,7 +540,7 @@
   }
 
   function cartaoKb(v) {
-    return `<article class="kb-card${v.atrasada ? " atrasada" : ""}" data-kb="${v.id}"${soToque() ? "" : " draggable=\"true\""} tabindex="0"
+    return `<article class="kb-card${v.atrasada ? " atrasada" : ""}${emGravacao.has(v.id) ? " salvando" : ""}" data-kb="${v.id}"${soToque() ? "" : " draggable=\"true\""} tabindex="0"
         title="${soToque() ? "Toque para ver os detalhes" : "Arraste para outra coluna ou clique para ver os detalhes"}">
       <div class="kb-l1">${tipoTag(v)} <b>${esc(v.tipo_rotulo || rotuloTipo(v.tipo))}</b>${v.atrasada ? ` <span class="vis-status st-atrasada">Atrasada</span>` : ""}</div>
       <div class="kb-cliente">${esc(v.cliente_nome)}</div>
@@ -550,7 +552,7 @@
 
   function renderQuadro() {
     const d = quadro.dados;
-    if (!d) return;
+    if (!d || tk.vista !== "quadro" || !$("#tk-corpo")) return;   // com a lista aberta, o quadro não desenha por cima
     // trocar o HTML no meio de um arrasto deixaria o arrasto "preso" (o cartão de origem some): redesenha ao soltar
     // (um arrasto "abandonado" — cartão fora da tela ou parado há mais de 1 min — não segura o quadro)
     if (quadro.arrasto && quadro.arrasto.el.isConnected && Date.now() - quadro.arrasto.t < 60000) { quadro.redesenhar = true; return; }
@@ -638,8 +640,12 @@
   function aplicarMovida(nova, de, destino, el) {
     const d = quadro.dados;
     const cOrig = colunaDoQuadro(de), cDest = colunaDoQuadro(nova.etapa_id);
-    if (cOrig) cOrig.visitas = cOrig.visitas.filter((x) => x.id !== nova.id);
-    if (cDest) cDest.visitas.unshift(nova);
+    const pos = cOrig && cOrig === cDest ? cOrig.visitas.findIndex((x) => x.id === nova.id) : -1;
+    if (pos >= 0) cOrig.visitas[pos] = nova;          // mesma coluna (edição): fica no mesmo lugar
+    else {
+      if (cOrig) cOrig.visitas = cOrig.visitas.filter((x) => x.id !== nova.id);
+      if (cDest) cDest.visitas.unshift(nova);
+    }
     if (nova.etapa_id !== destino) {             // o servidor pôs em outra coluna: corrige os totais e redesenha
       ajustarTotal(destino, -1); ajustarTotal(nova.etapa_id, 1);
       renderQuadro();
@@ -652,6 +658,26 @@
       trocar(e.data && e.data.visitas);
       (e.data && e.data.colunas || []).forEach((c) => trocar(c.visitas));
     }
+  }
+
+  /* Tarefa editada no diálogo (tela Tarefas): o servidor devolveu a tarefa gravada. Ela entra no lugar da antiga
+     no quadro e na lista guardados (o cartão é trocado; as colunas só se a etapa mudou) e a tela confere com o
+     banco em segundo plano — sem antes redesenhar a versão velha e sem buscar a outra visualização. */
+  function aplicarSalva(nova, antiga) {
+    const de = antiga && antiga.etapa_id;
+    try {
+      if (quadro.dados) {
+        const el = $(`.kb-card[data-kb="${nova.id}"]`);
+        if (de && de !== nova.etapa_id && colunaDoQuadro(de)) { ajustarTotal(de, -1); ajustarTotal(nova.etapa_id, 1); }
+        aplicarMovida(nova, de, nova.etapa_id, el);
+      } else {
+        for (const [, e] of cacheApi) (e.data && e.data.visitas || []).forEach((x, i, l) => { if (x.id === nova.id) l[i] = nova; });
+      }
+      tk.lista = tk.lista.map((x) => (x.id === nova.id ? nova : x));
+      if (tk.vista === "lista") renderTarefas();
+    } catch (err) { console.error(err); }
+    vencerCache((u) => u.startsWith("/api/visitas"));   // corrigido no lugar, mas ainda conferido com o banco
+    carregarTarefas();          // confere a visualização aberta (filtros, ordem e totais) com o banco
   }
 
   /* Encerra qualquer arrasto (mouse ou toque) e aplica um redesenho que ficou esperando. Chamado ao soltar, ao
@@ -936,7 +962,7 @@
       toast(v && v.tipo === "presencial"
         ? `Visita finalizada em ${dataBR(d.visita.realizada_em)}. Última visita do cliente atualizada.`
         : `Tarefa finalizada em ${dataBR(d.visita.realizada_em)}.`);
-      if (depois) await depois();
+      if (depois) await depois(d, v);
     } catch (err) { toast(err.message, "error"); btn.disabled = false; }
   }
 
@@ -1008,6 +1034,7 @@
 
   /* --------------------------------------------------------------- cadastro/edição de tarefa */
   const form = { id: null, cliente: null, visita: null, aoSalvar: null, extras: [] };
+  const emGravacao = new Set();      // tarefas com salvamento otimista em andamento (ver salvarVisita)
 
   function erroCampo(nome, msg) {
     const el = $(`#vis-err-${nome}`);
@@ -1021,6 +1048,7 @@
   }
 
   async function editarVisita(id, aoSalvar = null, conhecida = null) {
+    if (emGravacao.has(id)) { toast("Esta tarefa ainda está sendo salva. Aguarde um instante."); return; }
     const v = conhecida || cal.visitas.concat(tk.lista, (cal.alertas && cal.alertas.proximas) || [], (cal.alertas && cal.alertas.atrasadas) || [],
       form.extras || []).find((x) => x.id === id);
     if (!v) { toast("Tarefa não encontrada. Atualize a tela.", "error"); return; }
@@ -1031,6 +1059,7 @@
 
   function preencherForm(v) {
     const dlg = $("#dlg-visita");
+    form.sessao = (form.sessao || 0) + 1;      // cada abertura do diálogo é uma sessão nova (ver salvarVisita)
     const realizada = form.visita && form.visita.status === "realizada";
     if (!Object.keys(cal.tipos).length) {      // nomes dos tipos personalizados: só quando o diálogo é usado
       api("/api/configuracoes/visitas", { cache: 60000 }).then((c) => {
@@ -1147,6 +1176,7 @@
 
   async function salvarVisita(e) {
     e.preventDefault();
+    if (!$("#dlg-visita").open) return;        // diálogo já fechado (salvamento em andamento): não envia de novo
     const corpo = { tipo: $("#vis-tipo").value, data: $("#vis-data").value, hora: $("#vis-hora").value,
       vendedor: $("#vis-vendedor").value, status: statusEscolhido(), observacoes: $("#vis-obs").value };
     const opt = $("#vis-status").selectedOptions[0];
@@ -1157,21 +1187,49 @@
       corpo.cliente_id = form.cliente.id;
     }
     const btn = $("#vis-salvar");
+    if (form.salvando) return;                 // Enter + clique, clique duplo: uma gravação só
+    // o que vale para ESTE salvamento (o usuário pode abrir outra tarefa enquanto ele termina)
+    const ctx = { id: form.id, visita: form.visita, aoSalvar: form.aoSalvar, sessao: form.sessao };
+    // Tarefas: editar uma tarefa fecha o diálogo na hora e o cartão fica "salvando" até o servidor confirmar.
+    // Se a gravação falhar, o cartão volta ao normal e o diálogo reabre com o que foi digitado e o erro.
+    const otimista = !!(ctx.id && !$("#view-tasks").hidden && !ctx.aoSalvar);
+    const cartaoEl = () => $(`.kb-card[data-kb="${ctx.id}"], .tarefa[data-tarefa="${ctx.id}"]`);
+    form.salvando = true;
     btn.disabled = true;
+    const rotulo = btn.textContent;
+    btn.textContent = "Salvando…";
+    if (otimista) { emGravacao.add(ctx.id); $("#dlg-visita").close(); cartaoEl()?.classList.add("salvando"); form.salvando = false; btn.disabled = false; btn.textContent = rotulo; }
     try {
-      const d = await api(form.id ? `/api/visitas/${form.id}` : "/api/visitas", { method: form.id ? "PUT" : "POST", json: corpo });
-      $("#dlg-visita").close();
-      const concluiu = corpo.status === "realizada" && !(form.visita && form.visita.status === "realizada");
-      let msg = form.id ? "Tarefa atualizada." : "Tarefa agendada.";
+      // o resumo do cliente (histórico inteiro) só é pedido pela ficha do cliente, que o mostra
+      const resumo = ctx.aoSalvar && ctx.aoSalvar.resumo ? "?resumo=1" : "";
+      const d = await api((ctx.id ? `/api/visitas/${ctx.id}` : "/api/visitas") + resumo, { method: ctx.id ? "PUT" : "POST", json: corpo });
+      if (!otimista) $("#dlg-visita").close();
+      const concluiu = corpo.status === "realizada" && !(ctx.visita && ctx.visita.status === "realizada");
+      let msg = ctx.id ? "Tarefa salva." : "Tarefa agendada.";
       if (concluiu) msg = corpo.tipo === "presencial" ? "Visita realizada. Última visita do cliente atualizada." : "Tarefa realizada (registrada no histórico).";
       toast(msg);
-      if (form.aoSalvar) form.aoSalvar(d);
+      if (ctx.aoSalvar) ctx.aoSalvar(d);
       if (!$("#view-calendar").hidden) recarregar();
-      else if (!form.aoSalvar) recarregarTelaAtual();     // Tarefas, Início, perfil (cache já foi apagado)
+      else if (!$("#view-tasks").hidden && ctx.id) aplicarSalva(d.visita, ctx.visita);   // só o que mudou
+      if (otimista) cartaoEl()?.classList.remove("salvando");
+      else if (!ctx.aoSalvar) recarregarTelaAtual();     // Tarefas (nova), Início, perfil (cache já vencido)
     } catch (err) {
+      if (otimista) {
+        cartaoEl()?.classList.remove("salvando");
+        const dlg = $("#dlg-visita");
+        if (form.sessao === ctx.sessao && !dlg.open) {   // nada novo aberto: o diálogo volta com o que foi digitado
+          dlg.showModal();
+        } else {
+          toast(`A tarefa não foi salva: ${err.message}`, "error");
+          return;
+        }
+      }
       for (const [k, m] of Object.entries(err.fields || {})) erroCampo(k, m);
       toast(err.message, "error");
-    } finally { btn.disabled = false; }
+    } finally {
+      emGravacao.delete(ctx.id);
+      if (!otimista) { form.salvando = false; btn.disabled = false; btn.textContent = rotulo; }
+    }
   }
 
   let ligado = false;
@@ -1226,6 +1284,7 @@
           <td><button type="button" class="link" data-vis-ficha="${v.id}">${v.status === "realizada" ? "Ver" : "Editar"}</button></td></tr>`).join("")}
       </tbody></table>` : `<p class="muted vis-sem">Nenhuma tarefa registrada.</p>`}`;
     const atualizar = (d) => renderVisitasFicha({ ...cliente, visitas: d.cliente });
+    atualizar.resumo = true;
     $("#vis-agendar-ficha").addEventListener("click", () => abrirVisita({
       cliente: { id: cliente.id || clientForm.id, nome: cliente.nome || $("#client-title").textContent, codigo: cliente.codigo, vendedor: cliente.vendedor },
       aoSalvar: atualizar }));

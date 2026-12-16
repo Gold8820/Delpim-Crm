@@ -58,6 +58,8 @@ def meta():
         "ufs": UFS,
         "campos": [{"chave": k, "rotulo": v} for k, v in FIELD_LABELS.items()],
         "campos_contratos": [{"chave": k, "rotulo": v} for k, v in CONTRACT_LABELS.items()],
+        # a tela só pede envio ao Google Agenda depois de gravar quando a integração existe (senão: requisição inútil)
+        "google_agenda": google_agenda.configurado(),
     })
 
 
@@ -301,11 +303,11 @@ def _save_client(client_id: int | None, success_status: int = 200):
     if not isinstance(payload, dict):
         return error("Dados inválidos.")
     db = get_db()
-    if client_id is not None and repo.get_client(db, client_id) is None:
+    atual = repo.get_client(db, client_id) if client_id is not None else None    # lido uma vez só
+    if client_id is not None and atual is None:
         return error("Cliente não encontrado.", 404)
     clean, errors = _validate_client_payload(db, payload, client_id)
     edicoes = payload.get("perfil") if isinstance(payload.get("perfil"), dict) else {}
-    atual = repo.get_client(db, client_id) if client_id is not None else None
     extras_mudancas, extras_erros = limpar_extras_editados(
         payload.get("dados_extras"), repo._json_obj(atual["dados_extras"]) if atual is not None else {})
     errors.update(extras_erros)
@@ -929,19 +931,23 @@ def visitas_alertas():
     return jsonify(visitas.alertas(get_db()))
 
 
-def _visita_resposta(db, visita_id: int, status: int = 200):
-    row = visitas.get(db, visita_id)
-    item = visitas.listar(db, cliente_id=row["cliente_id"])
-    atual = next(v for v in item if v["id"] == visita_id)
-    return jsonify({"visita": atual, "cliente": visitas.resumo_cliente(db, row["cliente_id"])}), status
+def _visita_resposta(db, visita_id: int, status: int = 200, row=None):
+    """A tarefa gravada, como as listas a mostram. O resumo do cliente (histórico inteiro) só vai quando a tela
+    pede (`?resumo=1`, ficha do cliente): antes ele ia em todo salvamento, com todas as tarefas do cliente."""
+    row = row if row is not None else visitas.get(db, visita_id)
+    corpo = {"visita": visitas.serializar_uma(db, row)}
+    if request.args.get("resumo"):
+        corpo["cliente"] = visitas.resumo_cliente(db, row["cliente_id"])
+    return jsonify(corpo), status
 
 
 @bp.post("/api/visitas")
 def visitas_create():
     db = get_db()
     try:
-        novo = quadro.criar(db, request.get_json(silent=True), g.get("usuario_email"))
-        visitas.sincronizar(db, [visitas.get(db, novo)["cliente_id"]])   # tarefa manual no mês substitui a automática
+        corpo = request.get_json(silent=True)
+        novo = quadro.criar(db, corpo, g.get("usuario_email"))
+        visitas.sincronizar(db, [int(corpo["cliente_id"])])   # tarefa manual no mês substitui a automática
         db.commit()
     except visitas.VisitaErro as exc:
         db.rollback()
@@ -970,8 +976,8 @@ def visitas_mover(visita_id: int):
 def _visita_atualizar(visita_id: int, body):
     db = get_db()
     try:
-        quadro.atualizar(db, visita_id, body, g.get("usuario_email"))
-        visitas.sincronizar(db, [visitas.get(db, visita_id)["cliente_id"]])
+        depois = quadro.atualizar(db, visita_id, body, g.get("usuario_email"))
+        sync = visitas.sincronizar(db, [depois["cliente_id"]])
         db.commit()
     except visitas.VisitaErro as exc:
         db.rollback()
@@ -979,7 +985,8 @@ def _visita_atualizar(visita_id: int, body):
     except dbmod.IntegrityError:
         db.rollback()
         return error("Não foi possível salvar a tarefa (dados inválidos ou duplicados).", 409)
-    return _visita_resposta(db, visita_id)
+    # a geração automática não mexeu em nada: a tarefa é a que acabou de ser lida (sem ler de novo)
+    return _visita_resposta(db, visita_id, row=None if any(sync.values()) else depois)
 
 
 @bp.get("/api/visitas/<int:visita_id>/historico")
@@ -1049,6 +1056,8 @@ def google_estado():
 
 @bp.put("/api/integracoes/google")
 def google_preferencias():
+    if not google_agenda.configurado():
+        return error("A integração com o Google Agenda ainda não foi configurada.", 409)
     usuario = _usuario()
     if not usuario:
         return error("Entre no sistema para configurar a integração.", 401)
@@ -1063,6 +1072,8 @@ def google_preferencias():
 
 @bp.delete("/api/integracoes/google")
 def google_desconectar():
+    if not google_agenda.configurado():
+        return error("A integração com o Google Agenda ainda não foi configurada.", 409)
     usuario = _usuario()
     if not usuario:
         return error("Entre no sistema para configurar a integração.", 401)

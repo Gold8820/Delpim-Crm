@@ -103,7 +103,8 @@ async function apiFetch(url, init, metodo) {
   // segundo plano (carregarSecao); quem chama com {cache} também busca de novo. Nada antigo passa por atual.
   if (metodo !== "GET" && metodo !== "HEAD" && !manterCache) vencerCache();
   // tarefa ou cliente gravado: o Google Agenda recebe a mudança logo depois, em segundo plano (sem travar a tela)
-  if (metodo !== "GET" && metodo !== "HEAD" && /^\/api\/(visitas|clientes)/.test(url)) agendarSyncGoogle();
+  if (metodo !== "GET" && metodo !== "HEAD" && /^\/api\/(visitas|clientes)/.test(url)
+      && state.meta && state.meta.google_agenda) agendarSyncGoogle();
   if (init.raw) return res;
   let data;
   try { data = await res.json(); } catch (err) { if (err.name === "AbortError") throw erroAbortado(); throw err; }

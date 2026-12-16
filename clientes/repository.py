@@ -102,7 +102,9 @@ def _escape_like(text: str) -> str:
 
 
 def latest_month(db) -> str | None:
-    return db.execute("SELECT MAX(mes_referencia) FROM pagamentos_mensais").fetchone()[0]
+    from .db import lembrar
+    return lembrar(db, "latest_month", "pagamentos_mensais",
+                   lambda: db.execute("SELECT MAX(mes_referencia) FROM pagamentos_mensais").fetchone()[0])
 
 
 def list_months(db) -> list[str]:
@@ -111,10 +113,30 @@ def list_months(db) -> list[str]:
 
 
 def list_segments(db) -> list[str]:
-    rows = db.execute(
-        "SELECT MIN(segmento) FROM clientes WHERE segmento IS NOT NULL "
-        "GROUP BY lower(segmento) ORDER BY unaccent(lower(MIN(segmento))) COLLATE \"C\"").fetchall()
-    return [r[0] for r in rows]
+    return _valores_distintos(db)["segmento"]
+
+
+def _valores_distintos(db) -> dict[str, list[str]]:
+    """Valores distintos (sem diferenciar maiúsculas) do segmento e dos campos de perfil, em UMA consulta.
+
+    Antes eram 6 consultas seguidas na abertura do sistema (cada uma, uma ida e volta ao banco). Mesmas regras:
+    segmento só exige não nulo; os demais também não vazio; Região 1/2 só os digitados à mão (perfil_manual)."""
+    from .db import lembrar
+
+    def ler():
+        partes = ["SELECT 'segmento' AS campo, MIN(segmento) AS valor FROM clientes WHERE segmento IS NOT NULL "
+                  "GROUP BY lower(segmento)"]
+        for campo in FILTROS_PERFIL:
+            extra = f"AND perfil_manual ? '{campo}'" if campo in perfil.REGIOES else ""
+            partes.append(f"SELECT '{campo}', MIN({campo}) FROM clientes WHERE {campo} IS NOT NULL AND {campo} <> '' "
+                          f"{extra} GROUP BY lower({campo})")
+        rows = db.execute("SELECT campo, valor FROM (" + " UNION ALL ".join(partes) + ") x "
+                          "ORDER BY campo, unaccent(lower(valor)) COLLATE \"C\"").fetchall()
+        out = {c: [] for c in ("segmento", *FILTROS_PERFIL)}
+        for r in rows:
+            out[r["campo"]].append(r["valor"])
+        return out
+    return lembrar(db, "valores_distintos", "clientes", ler)
 
 
 VAZIO = "__vazio__"    # valor do filtro "sem classificação"
@@ -130,13 +152,8 @@ def list_perfil_opcoes(db) -> dict:
     regiões por CEP (a mesma classificação gravada no cadastro), mais algum valor digitado à mão que não esteja no
     catálogo do campo. Valores gravados automaticamente por regras anteriores (ex.: o bairro na Região 2) não
     aparecem. Demais campos: os valores existentes no cadastro."""
-    opcoes = {}
-    for campo in FILTROS_PERFIL:
-        extra = f"AND perfil_manual ? '{campo}'" if campo in perfil.REGIOES else ""
-        rows = db.execute(
-            f"SELECT MIN({campo}) FROM clientes WHERE {campo} IS NOT NULL AND {campo} <> '' {extra} "
-            f"GROUP BY lower({campo}) ORDER BY unaccent(lower(MIN({campo}))) COLLATE \"C\"").fetchall()
-        opcoes[campo] = [r[0] for r in rows]
+    distintos = _valores_distintos(db)
+    opcoes = {campo: distintos[campo] for campo in FILTROS_PERFIL}
     for campo in perfil.REGIOES:
         oficiais = perfil.regioes_ordenadas(campo)
         conhecidas = {r.lower() for r in oficiais}

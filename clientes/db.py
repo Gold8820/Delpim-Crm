@@ -33,6 +33,7 @@ com um usuário que tenha permissão de DDL. O Worker nunca altera o esquema.
 from __future__ import annotations
 
 import logging
+import copy
 import os
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -567,19 +568,66 @@ def worker_env():
         return None
 
 
+class Conexao:
+    """Conexão da requisição com uma memória curta de LEITURAS repetidas (configurações, mês mais recente, curvas).
+
+    Cada consulta ao banco custa uma ida e volta ao Supabase; a mesma configuração era lida 7 vezes ao salvar
+    uma tarefa. A memória vale só para esta conexão (uma requisição). Cada leitura lembrada declara a tabela de que
+    depende: INSERT/UPDATE que cite essa tabela apaga a lembrança; DELETE (pode apagar em cascata), DDL, cursor e
+    rollback apagam tudo. Nada gravado deixa de aparecer."""
+
+    def __init__(self, conn):
+        self._conn = conn
+        self.memo = {}            # chave -> (tabela, valor)
+
+    def execute(self, sql, params=None):
+        if self.memo:
+            texto = str(sql).lstrip()
+            if texto[:6].upper() != "SELECT":
+                baixo = texto.lower()
+                if not baixo.startswith(("insert", "update")):   # DELETE pode apagar em cascada outras tabelas
+                    self.memo.clear()
+                else:
+                    for chave in [k for k, (tabela, _) in self.memo.items() if tabela in baixo]:
+                        del self.memo[chave]
+        return self._conn.execute(sql, params)
+
+    def cursor(self):
+        self.memo.clear()
+        return self._conn.cursor()
+
+    def rollback(self):
+        self.memo.clear()
+        return self._conn.rollback()
+
+    def __getattr__(self, nome):
+        return getattr(self._conn, nome)
+
+
+def lembrar(db, chave, tabela: str, calcular):
+    """Leitura repetida dentro da mesma requisição: calcula uma vez (vale até alguém gravar em `tabela`).
+    Devolve CÓPIA (quem recebe pode alterar)."""
+    memo = getattr(db, "memo", None)
+    if not isinstance(memo, dict):
+        return calcular()
+    if chave not in memo:
+        memo[chave] = (tabela, calcular())
+    return copy.deepcopy(memo[chave][1])
+
+
 def get_db():
     """Conexão da requisição atual: aberta na primeira consulta, fechada no fim da requisição."""
     if "db" not in g:
         env = worker_env()
         binding = getattr(env, "HYPERDRIVE", None) if env is not None else None
         if binding is not None:
-            g.db = connect_hyperdrive(binding)
+            g.db = Conexao(connect_hyperdrive(binding))
         else:
             url = current_app.config.get("DATABASE_URL")
             if not url:
                 raise RuntimeError("Banco não configurado: defina DATABASE_URL (local) "
                                    "ou o binding HYPERDRIVE (Cloudflare).")
-            g.db = connect(url, current_app.config.get("DB_SCHEMA"))
+            g.db = Conexao(connect(url, current_app.config.get("DB_SCHEMA")))
     return g.db
 
 

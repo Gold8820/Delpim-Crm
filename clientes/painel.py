@@ -43,7 +43,7 @@ def painel(db) -> dict:
         "       COUNT(*) FILTER (WHERE status = 'agendada' AND data < %(h)s) AS tarefas_atrasadas "
         "FROM visitas", {"h": hoje}).fetchone()
     hoje_lista = visitas.listar(db, de=hoje, ate=hoje, status="agendada", limite=LIMITE_LISTA)
-    alertas = visitas.alertas(db)
+    alertas = visitas.alertas(db, listas=False)      # o Início usa só os clientes fora do intervalo e totais
     return {
         "hoje": hoje, "mes": mes, "total_clientes": total,
         "por_curva": por_curva, "sem_valor": max(0, total - sum(por_curva.values())),

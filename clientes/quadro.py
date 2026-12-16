@@ -50,6 +50,11 @@ class QuadroErro(visitas.VisitaErro):
 # --------------------------------------------------------------------------- configuração
 
 def load(db) -> dict:
+    from .db import lembrar
+    return lembrar(db, "config_quadro", "configuracoes_sistema", lambda: _load(db))
+
+
+def _load(db) -> dict:
     row = db.execute("SELECT valor FROM configuracoes_sistema WHERE chave = %s", (CHAVE,)).fetchone()
     valor = row[0] if row else None
     if isinstance(valor, str):
@@ -222,7 +227,7 @@ def _status_para(cfg, col: dict, status_atual: str) -> str:
     return status_atual if status_atual in aceitos else STATUS_DO_TIPO[col["tipo"]]
 
 
-def atualizar(db, visita_id: int, body, usuario=None) -> None:
+def atualizar(db, visita_id: int, body, usuario=None):
     """Edição da tarefa (diálogo, lista ou quadro). Com `etapa`, o status vem do tipo da coluna."""
     if not isinstance(body, dict):
         raise QuadroErro("Dados inválidos.")
@@ -242,7 +247,7 @@ def atualizar(db, visita_id: int, body, usuario=None) -> None:
         if body["status"] == "realizada" and antes["status"] != "realizada" and antes["data"] > visitas.hoje().isoformat():
             raise QuadroErro("Uma tarefa com data futura não pode ser concluída.",
                              {"status": "Uma tarefa com data futura não pode estar realizada."}, status=409)
-    visitas.atualizar(db, visita_id, body, reabrir=col is not None)
+    visitas.atualizar(db, visita_id, body, reabrir=col is not None, atual=antes)
     depois = visitas.get(db, visita_id)
     if col is not None:
         nova_etapa = col["id"]
@@ -252,9 +257,12 @@ def atualizar(db, visita_id: int, body, usuario=None) -> None:
     # tarefa automática movida pelo usuário: o sistema não a remarca nem a retira mais (como qualquer ajuste)
     ajustada = bool(depois["ajustada"]) or (mudou_etapa and col is not None and depois["origem"] == "automatica")
     if mudou_etapa or ajustada != bool(depois["ajustada"]):
+        stamp = now()
         db.execute("UPDATE visitas SET etapa = %s, ajustada = %s, atualizado_em = %s WHERE id = %s",
-                   (nova_etapa, ajustada, now(), visita_id))
+                   (nova_etapa, ajustada, stamp, visita_id))
+        depois = dict(depois, etapa=nova_etapa, ajustada=ajustada, atualizado_em=stamp)   # o que ficou gravado
     _registrar(db, cfg, visita_id, antes["status"], antes["etapa"], depois["status"], nova_etapa, usuario)
+    return depois
 
 
 def criar(db, body, usuario=None) -> int:
