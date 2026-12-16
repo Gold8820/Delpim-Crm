@@ -220,6 +220,13 @@
             <p class="muted">Mapeamentos de colunas salvos. O padrão de cada planilha é aplicado automaticamente quando você seleciona os arquivos.</p>
           </div>
         </header>
+        <section class="card curva-card" aria-labelledby="integracoes-title">
+          <header class="curva-head">
+            <h2 id="integracoes-title">Integrações</h2>
+            <p class="muted">Google Agenda (cada vendedor conecta a própria conta) e navegação pelo Waze.</p>
+          </header>
+          <div id="integracoes-body"></div>
+        </section>
         <section class="card curva-card" aria-labelledby="curva-title">
           <header class="curva-head">
             <h2 id="curva-title">Configuração da Curva ABC</h2>
@@ -478,5 +485,6 @@
   <script src="{{ url_for('static', filename='calendario.js') }}?v={{ version }}"></script>
   <script src="{{ url_for('static', filename='layout.js') }}?v={{ version }}"></script>
   <script src="{{ url_for('static', filename='telas.js') }}?v={{ version }}"></script>
+  <script src="{{ url_for('static', filename='integracoes.js') }}?v={{ version }}"></script>
 </body>
 </html>

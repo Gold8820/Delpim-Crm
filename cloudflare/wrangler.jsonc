@@ -40,6 +40,8 @@
   "env": {
     "dev": {
       "name": "sistema-clientes-dev",
+      // Google Agenda: a cada 15 min envia as tarefas que mudaram (só faz chamadas com a integração configurada)
+      "triggers": { "crons": ["*/15 * * * *"] },
       "hyperdrive": [
         { "binding": "HYPERDRIVE", "id": "2a377c09a7ae4baaad3f27307f560f31" }
       ],

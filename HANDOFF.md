@@ -22,6 +22,27 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 
 ## 4. ESTADO ATUAL
 
+### Rodada 29 — Waze e Google Agenda
+- **Waze** (`google_agenda.endereco`): link oficial `https://www.waze.com/ul` — coordenadas válidas (dentro do Brasil,
+  não 0,0) com `ll=`; senão endereço completo (logradouro, número, bairro, cidade, UF, CEP) com `q=`. Falta
+  logradouro/número/cidade/UF → sem link, aviso "Endereço incompleto · corrigir cadastro". Só visita presencial.
+  Toda visita serializada traz `endereco` {texto, completo, faltando, coordenadas, waze} e `google` {estado, erro}.
+- **Calendário > Dia** virou roteiro: ordem por horário, endereço, Waze em cada visita, faixa "Próxima visita"
+  (primeira presencial agendada), Finalizar/Editar. Cartões da lista de Tarefas ganharam Waze + indicador Google.
+- **Google Agenda** (`clientes/google_agenda.py`, `static/integracoes.js`, Configurações > Integrações):
+  OAuth 2.0 por usuário (state + PKCE, `access_type=offline`, escopos `openid email calendar.events`); tokens
+  cifrados (HMAC-SHA256 CTR + tag, chave `GOOGLE_TOKEN_KEY`); tabelas `google_contas` e `google_eventos`
+  (sem FK: tarefa apagada ainda cancela o evento). Reconciliação: compara a impressão digital (`_VERSAO`, md5 do
+  conteúdo) com o enviado; id de evento determinístico `sc<ns>v<id>` (ns sorteado por banco em
+  configuracoes_sistema `google_integracao`) → PUT; 404 → POST; 409 → PUT. Nunca duplica.
+  Envia: agendadas de hoje até +180 dias do responsável ligado; atualiza até 30 dias para trás; cancelada,
+  excluída ou trocada de responsável → DELETE. Erro → `erro` (até 5 tentativas automáticas; "Tentar de novo"
+  zera). Token revogado/ilegível → conta `reconectar`. Dispara: após gravar tarefa/cliente (tela, em segundo
+  plano, `manterCache`), botão "Sincronizar agora", Cron do Worker dev a cada 15 min (`scheduled` em
+  src/worker.py). Sem segredos configurados: não chama o Google.
+- Configuração manual: ver **GOOGLE_AGENDA.md**. DDL: scripts/supabase_cloudflare.sql seção 6e.
+- Testes: tests/test_google_agenda.py (Google simulado).
+
 ### Rodada 28 — Tarefas sem travar + celular
 - **Bloqueio/tela errada:** resposta atrasada da Lista desenhava por cima do Quadro (e vice-versa) — o desenho agora confere a
   visualização escolhida. Redesenho no meio de um arrasto (atualização em segundo plano) trocava o HTML e deixava o arrasto

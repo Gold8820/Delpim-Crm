@@ -678,3 +678,65 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
   .cal-add { width: 28px; height: 28px; opacity: 1; }
   .row-actions { opacity: 1; }   /* sem mouse não existe "passar por cima": as ações ficam sempre visíveis */
 }
+
+/* Rodada 29 — roteiro do dia (Waze) e Google Agenda */
+.rota-proxima { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 12px 14px; margin: 0 0 12px; border: 1px solid #c7d2fa; background: var(--primary-soft); border-radius: 10px; }
+.rota-proxima > div { display: grid; gap: 2px; min-width: 0; }
+.rota { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rota-item { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 10px 14px; align-items: start;
+  padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.rota-item.proxima { border-color: var(--primary); }
+.rota-item.fechada { opacity: .75; }
+.rota-hora { display: grid; gap: 2px; font-variant-numeric: tabular-nums; }
+.rota-hora b { font-size: 16px; }
+.rota-info { display: grid; gap: 3px; min-width: 0; }
+.rota-l1 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rota-cliente { font-weight: 650; color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.rota-cliente:hover { color: var(--primary); text-decoration: underline; }
+.rota-end { font-size: 13px; overflow-wrap: anywhere; }
+.rota-meta { font-size: 12.5px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.rota-acoes { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.btn-waze { display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: #1d6fd8; border-color: #1d6fd8;
+  color: #fff; text-decoration: none; white-space: nowrap; }
+.btn-waze:hover { background: #155bb5; border-color: #155bb5; color: #fff; }
+.aviso-endereco { display: inline-block; font-size: 12.5px; color: #8a4b00; background: #fff6e5; border: 1px solid #f3d59b;
+  border-radius: 8px; padding: 6px 8px; text-decoration: none; max-width: 260px; }
+.aviso-endereco:hover { text-decoration: underline; }
+.g-sync { display: inline-flex; align-items: center; font-size: 11.5px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border);
+  color: var(--muted); white-space: nowrap; }
+.g-sync.g-ok { color: #1f7a4d; border-color: #b7e0c8; background: #f0faf4; }
+.g-sync.g-pend { color: #6b5a00; border-color: #eadb9a; background: #fffbea; }
+.g-sync.g-erro { color: #8a1c1c; border-color: #f1b5b5; background: #fdf1f1; }
+/* Integrações (Configurações) */
+.int-bloco { padding: 4px 0 14px; }
+.int-bloco + .int-bloco { border-top: 1px solid var(--border); padding-top: 14px; }
+.int-bloco h3 { margin: 0 0 8px; font-size: 15px; }
+.int-conta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.int-form { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: flex-start; margin: 10px 0; }
+.int-form .filter { flex: 1 1 220px; max-width: 320px; }
+.int-lembretes { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; flex: 1 1 320px; }
+.int-lembretes legend { font-size: 12.5px; color: var(--muted); padding: 0 4px; }
+.int-lembretes label { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; min-height: 32px; }
+.int-resumo { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13.5px; margin: 8px 0; }
+.int-erro { color: #b42318; }
+.int-acoes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex-basis: 100%; }
+.int-acoes .spacer { flex: 1; }
+.btn-danger-outline { color: #b42318; border-color: #f1b5b5; }
+.notice.aviso { border-color: #f3d59b; background: #fff6e5; color: #7a4a00; }
+.field-error { display: block; color: #b42318; font-size: 12px; min-height: 0; }
+@media (max-width: 760px) {
+  .rota-item { grid-template-columns: 48px minmax(0, 1fr); }
+  .rota-acoes { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; }
+  .rota-acoes .btn, .rota-acoes .aviso-endereco { flex: 1 1 140px; min-height: 44px; justify-content: center; max-width: none; }
+  .rota-proxima .btn-waze { flex: 1 1 100%; min-height: 48px; font-size: 15px; }
+  .tarefa-acoes .btn-waze { min-height: 40px; }
+  .int-form .filter { max-width: none; }
+}
+.int-lembretes input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; flex: none; }
+.int-lembretes label { white-space: nowrap; }
+/* Modal da tarefa: endereço + Waze abaixo do cliente */
+.vis-endereco { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 6px; font-size: 13.5px; color: var(--muted); }
+.vis-endereco > span { flex: 1 1 220px; overflow-wrap: anywhere; }
+.cal-tabela .btn-waze, .cal-tabela .aviso-endereco { margin-top: 6px; }
+@media (max-width: 760px) { .vis-endereco .btn-waze { flex: 1 1 100%; min-height: 44px; } }

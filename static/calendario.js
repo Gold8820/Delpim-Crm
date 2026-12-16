@@ -31,7 +31,8 @@
   const tk = { situacao: "todas", periodo: "todas", de: "", ate: "", pagina: 1, vendedor: "", tipo: "",
     lista: [], total: 0, urlAtual: "", hoje: null, vista: "quadro" };   // vista: lista | quadro (Kanban)
   const POR_PAGINA = 30;
-  const ICO = {"cal": "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M16 2v4M8 2v4M3 10h18\"/></svg>", "user": "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M4 21v-1a6 6 0 0112 0v1\"/></svg>", "check": "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 6L9 17l-5-5\"/></svg>"};
+  const ICO_NAV = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8-8-2z"/></svg>';
+  const ICO = {"nav": ICO_NAV, "cal": "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M16 2v4M8 2v4M3 10h18\"/></svg>", "user": "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M4 21v-1a6 6 0 0112 0v1\"/></svg>", "check": "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 6L9 17l-5-5\"/></svg>"};
 
   /* --------------------------------------------------------------- carregamento */
   async function abrirCalendario() {
@@ -221,7 +222,8 @@
     return `<tr data-visita="${v.id}" class="clicavel">
       ${comData ? `<td>${esc(dataBR(v.data))}</td>` : ""}<td>${esc(v.hora || "—")}</td>
       <td>${tipoTag(v)} ${esc(v.tipo_rotulo || rotuloTipo(v.tipo))}</td>
-      <td><b>${esc(v.cliente_nome)}</b><div class="muted">${esc(v.codigo)}${v.regiao1 ? ` · ${esc(v.regiao1)}` : ""}</div></td>
+      <td><b>${esc(v.cliente_nome)}</b><div class="muted">${esc(v.codigo)}${v.regiao1 ? ` · ${esc(v.regiao1)}` : ""}</div>
+        ${v.status === "agendada" ? wazeBotao(v) : ""}</td>
       <td>${curvaBadge(v.curva_atual)}</td><td>${esc(v.vendedor || "—")}</td><td>${statusPill(v)}
         ${v.origem === "automatica" ? `<div class="muted">automática${v.ajustada ? " (ajustada)" : ""}</div>` : ""}</td>
       <td class="obs">${esc(v.observacoes || "")}</td></tr>`;
@@ -229,12 +231,70 @@
 
   const cabec = (comData) => `<thead><tr>${comData ? "<th>Data</th>" : ""}<th>Hora</th><th>Tipo</th><th>Cliente</th><th>Curva</th><th>Vendedor</th><th>Status</th><th>Observações</th></tr></thead>`;
 
+  /* Dia: roteiro em ordem de horário (sem horário por último), com endereço e "Abrir no Waze" em cada visita e um
+     atalho para a PRÓXIMA visita presencial pendente: o vendedor segue de um cliente para o outro sem procurar. */
+  const ordemDia = (a, b) => (a.hora || "99:99").localeCompare(b.hora || "99:99") || a.id - b.id;
+
   function htmlDia() {
-    const itens = cal.visitas.filter((v) => v.data === cal.dia);
+    const itens = cal.visitas.filter((v) => v.data === cal.dia).sort(ordemDia);
+    const prox = itens.find((v) => v.status === "agendada" && v.tipo === "presencial");
+    const presenciais = itens.filter((v) => v.tipo === "presencial").length;
     return `<div class="cal-dia-acoes"><button type="button" class="btn btn-primary btn-sm" data-add="${cal.dia}">Adicionar tarefa neste dia</button>
-        <span class="muted">${itens.length} tarefa(s)</span></div>
-      ${itens.length ? `<div class="preview-table"><table class="cal-tabela">${cabec(false)}<tbody>${itens.map((v) => linhaVisita(v, false)).join("")}</tbody></table></div>`
+        <span class="muted">${itens.length} tarefa(s)${presenciais ? ` · ${presenciais} visita(s) presencial(is)` : ""}</span></div>
+      ${prox ? `<div class="rota-proxima"><div><span class="muted">Próxima visita</span>
+          <b>${esc(prox.hora || "sem horário")} · ${esc(prox.cliente_nome)}</b>
+          <span class="rota-end">${esc((prox.endereco && prox.endereco.texto) || "Sem endereço no cadastro")}</span></div>
+          ${wazeBotao(prox)}</div>` : ""}
+      ${itens.length ? `<ol class="rota">${itens.map((v, i) => cartaoRota(v, i + 1, v === prox)).join("")}</ol>`
         : `<p class="muted cal-vazio">Nenhuma tarefa neste dia.</p>`}`;
+  }
+
+  function cartaoRota(v, n, proxima) {
+    const end = v.endereco || {};
+    return `<li class="rota-item${proxima ? " proxima" : ""}${v.status !== "agendada" ? " fechada" : ""}">
+      <div class="rota-hora"><b>${esc(v.hora || "—")}</b><span class="muted">${n}ª</span></div>
+      <div class="rota-info">
+        <div class="rota-l1"><a href="#cliente/${v.cliente_id}" class="rota-cliente">${esc(v.cliente_nome)}</a> ${statusPill(v)} ${googlePill(v)}</div>
+        <div class="rota-end">${esc(end.texto || "Sem endereço no cadastro")}</div>
+        <div class="muted rota-meta">${tipoTag(v)} ${esc(v.tipo_rotulo || rotuloTipo(v.tipo))} · ${ICO.user} ${esc(v.vendedor || "sem responsável")}</div>
+        ${v.observacoes ? `<p class="tarefa-obs">${esc(v.observacoes)}</p>` : ""}
+      </div>
+      <div class="rota-acoes">${wazeBotao(v)}
+        ${v.status === "agendada" ? `<button type="button" class="btn btn-sm" data-finalizar="${v.id}">${ICO.check} Finalizar</button>` : ""}
+        <button type="button" class="btn btn-sm" data-visita="${v.id}">${v.status === "realizada" ? "Ver" : "Editar"}</button></div>
+    </li>`;
+  }
+
+  /* Waze: link oficial (https://www.waze.com/ul) com o destino — abre o aplicativo quando instalado, senão o site.
+     Um destino por vez (o Waze não recebe várias paradas): a sequência é a do roteiro do dia. */
+  function wazeBotao(v) {
+    if (v.tipo !== "presencial" || !v.endereco) return "";
+    const e = v.endereco;
+    if (e.waze) {
+      return `<a class="btn btn-sm btn-waze" href="${esc(e.waze)}" target="_blank" rel="noopener"
+        title="${e.coordenadas ? "Navegar pelas coordenadas do cadastro" : `Navegar até ${esc(e.texto)}`}">${ICO.nav} Abrir no Waze</a>`;
+    }
+    return `<a class="aviso-endereco" href="#cliente/${v.cliente_id}" title="Abra o cliente e use Editar para completar o endereço">
+      Endereço incompleto (falta ${esc(e.faltando.join(", "))}) · corrigir cadastro</a>`;
+  }
+
+  const G_ROTULOS = { sincronizado: ["No Google Agenda", "ok"], pendente: ["Enviando ao Google", "pend"],
+    erro: ["Erro no Google", "erro"], cancelado: ["Removida do Google", "cancel"] };
+  function googlePill(v) {
+    if (!v.google || !G_ROTULOS[v.google.estado]) return "";
+    const [r, c] = G_ROTULOS[v.google.estado];
+    return `<span class="g-sync g-${c}" title="${esc(v.google.erro || `${r}${v.google.conta ? ` (${v.google.conta})` : ""}`)}">${r}</span>${v.google.estado === "erro"
+      ? ` <button type="button" class="link" data-g-tentar="${v.id}">Tentar de novo</button>` : ""}`;
+  }
+
+  async function tentarGoogle(btn) {
+    btn.disabled = true;
+    try {
+      const r = await api("/api/integracoes/google/sincronizar", { method: "POST", json: { forcar: true, visita_id: +btn.dataset.gTentar }, manterCache: true });
+      toast(r.erros ? "O Google ainda não aceitou. Veja a mensagem e tente mais tarde." : "Tarefa enviada ao Google Agenda.", r.erros ? "error" : "success");
+      vencerCache((u) => u.startsWith("/api/visitas"));
+      document.dispatchEvent(new Event("google-sincronizado"));
+    } catch (err) { toast(err.message, "error"); btn.disabled = false; }
   }
 
   function cartao(v) {
@@ -242,7 +302,7 @@
     return `<article class="tarefa${v.atrasada ? " atrasada" : ""}${v.status !== "agendada" ? " fechada" : ""}">
       <div class="tarefa-ico tp-${esc(v.tipo)}" aria-hidden="true">${TIPOS[v.tipo] ? TIPOS[v.tipo].simbolo : ""}</div>
       <div class="tarefa-info">
-        <div class="tarefa-linha1"><b>${esc(v.tipo_rotulo || rotuloTipo(v.tipo))}</b> ${etapaPill(v)}${v.origem === "automatica" ? ` <span class="muted tarefa-auto">automática${v.ajustada ? " · ajustada" : ""}</span>` : ""}</div>
+        <div class="tarefa-linha1"><b>${esc(v.tipo_rotulo || rotuloTipo(v.tipo))}</b> ${etapaPill(v)} ${googlePill(v)}${v.origem === "automatica" ? ` <span class="muted tarefa-auto">automática${v.ajustada ? " · ajustada" : ""}</span>` : ""}</div>
         <div class="tarefa-cliente"><a href="#cliente/${v.cliente_id}">${esc(v.cliente_nome)}</a> <span class="muted">${esc(v.codigo)}${v.regiao1 ? ` · ${esc(v.regiao1)}` : ""}</span> ${v.curva_atual ? badge(v.curva_atual) : ""}</div>
         <div class="tarefa-meta"><span title="Prazo">${ICO.cal} ${esc(dataBR(v.data))}${v.hora ? ` ${esc(v.hora)}` : ""}</span>
           <span title="Responsável">${ICO.user} ${esc(v.vendedor || "sem responsável")}</span>
@@ -250,6 +310,7 @@
         ${v.observacoes ? `<p class="tarefa-obs">${esc(v.observacoes)}</p>` : ""}
       </div>
       <div class="tarefa-acoes">
+        ${pend ? wazeBotao(v) : ""}
         ${pend ? `<button type="button" class="btn btn-sm btn-primary" data-finalizar="${v.id}">${ICO.check} Finalizar</button>` : ""}
         <button type="button" class="btn btn-sm" data-visita="${v.id}">${v.status === "realizada" ? "Ver" : "Editar"}</button>
       </div></article>`;
@@ -397,6 +458,8 @@
     if (e.target.closest(".kb-mover")) return;
     const card = e.target.closest(".kb-card");
     if (card) { abrirCartao(+card.dataset.kb); return; }
+    const gt = e.target.closest("[data-g-tentar]");
+    if (gt) { tentarGoogle(gt); return; }
     const fin = e.target.closest("[data-finalizar]");
     if (fin) { finalizar(fin, tk.lista, carregarTarefas); return; }
     const pag = e.target.closest("[data-tf-pag]");
@@ -879,6 +942,11 @@
 
   function onCorpo(e) {
     if (e.target.closest("[data-cal-tentar]")) { carregarVisitas(); return; }
+    const gt = e.target.closest("[data-g-tentar]");
+    if (gt) { e.stopPropagation(); tentarGoogle(gt); return; }
+    const fin = e.target.closest("[data-finalizar]");
+    if (fin) { e.stopPropagation(); finalizar(fin, cal.visitas, recarregar); return; }
+    if (e.target.closest(".btn-waze, .aviso-endereco, .rota-cliente")) { e.stopPropagation(); return; }
     const add = e.target.closest("[data-add]");
     if (add) { e.stopPropagation(); abrirVisita({ data: add.dataset.add }); return; }
     const vis = e.target.closest("[data-visita]");
@@ -925,6 +993,7 @@
   }
 
   function onAlertas(e) {
+    if (e.target.closest(".btn-waze, .aviso-endereco")) return;     // abre o Waze/cliente sem abrir a tarefa
     const ag = e.target.closest("[data-agendar-cliente]");
     if (ag) {
       abrirVisita({ cliente: { id: +ag.dataset.agendarCliente, nome: ag.dataset.nome, vendedor: ag.dataset.vendedor },
@@ -977,6 +1046,7 @@
     $("#vis-busca-box").hidden = !!form.id || !!form.cliente;
     $$("#vis-tipo option").forEach((o) => { o.textContent = `${TIPOS[o.value].simbolo} ${rotuloTipo(o.value)}`; });
     $("#vis-tipo").value = v.tipo || "presencial";
+    renderEnderecoModal();
     $("#vis-data").value = v.data || "";
     $("#vis-hora").value = v.hora || "";
     $("#vis-vendedor").value = v.vendedor || "";
@@ -1002,9 +1072,23 @@
     const box = $("#vis-cliente");
     if (!form.cliente) { box.innerHTML = `<span class="muted">Nenhum cliente selecionado.</span>`; return; }
     box.innerHTML = `<b>${esc(form.cliente.nome)}</b>${form.cliente.codigo ? ` <span class="muted">· ${esc(form.cliente.codigo)}</span>` : ""}
-      ${form.id ? "" : `<button type="button" class="link" id="vis-trocar">Trocar cliente</button>`}`;
+      ${form.id ? "" : `<button type="button" class="link" id="vis-trocar">Trocar cliente</button>`}
+      <div id="vis-endereco"></div>`;
+    renderEnderecoModal();
     const trocar = $("#vis-trocar");
     if (trocar) trocar.addEventListener("click", () => { form.cliente = null; renderClienteEscolhido(); $("#vis-busca-box").hidden = false; $("#vis-busca").focus(); });
+  }
+
+  /* Modal da tarefa: endereço do cadastro + Abrir no Waze, logo abaixo do cliente (só Visita presencial).
+     Segue o tipo escolhido no próprio modal: trocar para WhatsApp/HOMIO esconde o botão. */
+  function renderEnderecoModal() {
+    const box = $("#vis-endereco");
+    if (!box) return;
+    const v = form.visita;
+    const tipo = $("#vis-tipo").value || (v && v.tipo);
+    if (!v || !v.endereco || tipo !== "presencial") { box.innerHTML = ""; return; }
+    box.innerHTML = `<div class="vis-endereco"><span>${esc(v.endereco.texto || "Sem endereço no cadastro")}</span>
+      ${wazeBotao({ ...v, tipo: "presencial" })}</div>`;
   }
 
   /* Etapa da tarefa = colunas do quadro (o status vem do tipo da coluna). Sem as colunas carregadas, usa os status. */
@@ -1098,6 +1182,7 @@
     $("#form-visita").addEventListener("submit", salvarVisita);
     $("#vis-status").addEventListener("change", () => { $("#vis-status").dataset.mexeu = "1"; syncRealizada(); });
     $("#vis-busca").addEventListener("input", (e) => buscarClientes(e.target.value));
+    $("#vis-tipo").addEventListener("change", renderEnderecoModal);
     $("#vis-resultados").addEventListener("click", (e) => {
       const b = e.target.closest(".vis-res");
       if (!b) return;
@@ -1248,6 +1333,11 @@
   window.abrirVisita = abrirVisita;
   window.renderVisitasFicha = renderVisitasFicha;
   window.abrirTarefas = abrirTarefas;
+  // depois de um envio ao Google, a tela aberta confere a situação de novo (busca só o que venceu, sem piscar)
+  document.addEventListener("google-sincronizado", () => {
+    if (!$("#view-calendar")?.hidden && $("#cal-corpo")) carregarVisitas();
+    if (!$("#view-tasks")?.hidden && $("#tk-corpo")) carregarTarefas();
+  });
   document.addEventListener("meta-carregada", () => {      // listas de responsáveis depois que os metadados chegam
     if ($("#tk-filtros")) renderFiltrosTarefas();
     const sel = $("#cal-vendedor");

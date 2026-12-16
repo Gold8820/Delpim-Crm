@@ -252,7 +252,8 @@ def curvas_atuais(db, cliente_ids=None) -> dict[int, str]:
 
 
 _SELECT = ("SELECT v.*, c.codigo, coalesce(c.nome_fantasia, c.razao_social) AS cliente_nome, c.regiao1, "
-           "c.ultima_visita_realizada FROM visitas v JOIN clientes c ON c.id = v.cliente_id ")
+           "c.ultima_visita_realizada, c.endereco, c.numero, c.bairro, c.cidade, c.estado, c.cep, c.latitude, "
+           "c.longitude FROM visitas v JOIN clientes c ON c.id = v.cliente_id ")
 
 
 def _serialize(r, curvas: dict, ref: date, tipos: dict) -> dict:
@@ -266,6 +267,9 @@ def _serialize(r, curvas: dict, ref: date, tipos: dict) -> dict:
     d["curva_atual"] = curvas.get(r["cliente_id"])
     d["atrasada"] = r["status"] == "agendada" and r["data"] < ref.isoformat()
     d["editavel"] = r["status"] != "realizada"
+    if "endereco" in r:          # endereço do cliente para a rota do dia e o link do Waze
+        from .google_agenda import endereco
+        d["endereco"] = endereco(r)
     return d
 
 
@@ -275,9 +279,12 @@ def _serializar(db, rows, cfg_quadro=None) -> list[dict]:
     tipos = load_config(db)["tipos"]
     cfg_quadro = cfg_quadro or (quadro.load(db) if rows else None)
     ref = hoje()
+    from .google_agenda import estados_visitas      # situação no Google Agenda (só responsáveis com conta ligada)
+    google = estados_visitas(db, [r["id"] for r in rows]) if rows else {}
     out = []
     for r in rows:
         d = _serialize(r, curvas, ref, tipos)
+        d["google"] = google.get(r["id"])
         col = quadro.coluna_efetiva(cfg_quadro, r["status"], r.get("etapa"))
         d.update(etapa_id=col["id"] if col else None, etapa_nome=col["nome"] if col else None,
                  etapa_cor=col["cor"] if col else None)

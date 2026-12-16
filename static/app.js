@@ -58,7 +58,26 @@ async function api(url, options = {}) {
   }
 }
 
+/* Envio ao Google Agenda depois de gravar (o servidor só chama o Google para responsáveis com conta ligada).
+   Em lotes; ao terminar, as telas de agenda conferem a situação de novo (indicador "No Google Agenda"). */
+let syncGoogleT = null;
+function agendarSyncGoogle(atraso = 1500) {
+  clearTimeout(syncGoogleT);
+  syncGoogleT = setTimeout(async () => {
+    try {
+      const r = await api("/api/integracoes/google/sincronizar", { method: "POST", json: {}, manterCache: true });
+      if (r && r.feitos) {
+        vencerCache((u) => u.startsWith("/api/visitas") || u.startsWith("/api/cliente"));
+        document.dispatchEvent(new Event("google-sincronizado"));
+        if (r.restantes > 0) agendarSyncGoogle(300);
+      }
+    } catch { /* sem conexão: o agendamento do servidor tenta de novo */ }
+  }, atraso);
+}
+
 async function apiFetch(url, init, metodo) {
+  const manterCache = !!init.manterCache;
+  delete init.manterCache;
   if (init.json !== undefined) {
     init.body = JSON.stringify(init.json);
     init.headers = { "Content-Type": "application/json", ...(init.headers || {}) };
@@ -82,7 +101,9 @@ async function apiFetch(url, init, metodo) {
   }
   // dado mudou: toda leitura guardada fica VENCIDA (não é apagada). A tela mostra o que já tinha e busca de novo em
   // segundo plano (carregarSecao); quem chama com {cache} também busca de novo. Nada antigo passa por atual.
-  if (metodo !== "GET" && metodo !== "HEAD") vencerCache();
+  if (metodo !== "GET" && metodo !== "HEAD" && !manterCache) vencerCache();
+  // tarefa ou cliente gravado: o Google Agenda recebe a mudança logo depois, em segundo plano (sem travar a tela)
+  if (metodo !== "GET" && metodo !== "HEAD" && /^\/api\/(visitas|clientes)/.test(url)) agendarSyncGoogle();
   if (init.raw) return res;
   let data;
   try { data = await res.json(); } catch (err) { if (err.name === "AbortError") throw erroAbortado(); throw err; }
@@ -807,6 +828,7 @@ async function showView(name, arg = null, params = {}) {
     if (window.loadAgendaConfig) window.loadAgendaConfig();
     if (window.loadFonteValor) window.loadFonteValor();
     if (window.loadRegioes) window.loadRegioes();
+    if (window.loadIntegracoes) window.loadIntegracoes();
   }
 }
 const routeFromHash = () => { const h = lerHash(); showView(h.nome, h.arg, h.params); };

@@ -8,9 +8,9 @@ import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from flask import Blueprint, Response, current_app, g, jsonify, render_template, request
+from flask import Blueprint, Response, current_app, g, jsonify, redirect, render_template, request
 
-from . import configs as cfg, db as dbmod, importer, painel, perfil, quadro, repository as repo, visitas
+from . import configs as cfg, db as dbmod, google_agenda, importer, painel, perfil, quadro, repository as repo, visitas
 from .classification import LABELS, describe_faixas, validate_faixas
 from .db import get_db
 from .validation import (CLIENT_EXTRA_LABELS, CONTRACT_EXTRA_LABELS, CONTRACT_LABELS, FIELD_LABELS, UFS,
@@ -1021,3 +1021,103 @@ def visitas_sync():
     resultado = visitas.sincronizar(db)
     db.commit()
     return jsonify({**resultado, "mensagem": _texto_sync(resultado)})
+
+
+# ============================================================================ Integrações: Google Agenda
+COOKIE_GOOGLE = "g_oauth"
+
+
+def _usuario() -> str | None:
+    """E-mail do usuário logado. Sem login obrigatório (só no computador de desenvolvimento), USUARIO_LOCAL."""
+    from .autenticacao import login_exigido
+    u = g.get("usuario_email")
+    if not u and not login_exigido():
+        import os
+        u = current_app.config.get("USUARIO_LOCAL") or os.environ.get("USUARIO_LOCAL")
+    return str(u).strip().lower() if u else None
+
+
+def _google_erro(exc: google_agenda.IntegracaoErro):
+    get_db().rollback()
+    return error(str(exc), exc.status if exc.status >= 400 else 400, getattr(exc, "campos", None))
+
+
+@bp.get("/api/integracoes/google")
+def google_estado():
+    return jsonify(google_agenda.estado_tela(get_db(), _usuario()))
+
+
+@bp.put("/api/integracoes/google")
+def google_preferencias():
+    usuario = _usuario()
+    if not usuario:
+        return error("Entre no sistema para configurar a integração.", 401)
+    db = get_db()
+    try:
+        google_agenda.salvar_preferencias(db, usuario, request.get_json(silent=True))
+        db.commit()
+    except google_agenda.IntegracaoErro as exc:
+        return _google_erro(exc)
+    return jsonify(google_agenda.estado_tela(db, usuario))
+
+
+@bp.delete("/api/integracoes/google")
+def google_desconectar():
+    usuario = _usuario()
+    if not usuario:
+        return error("Entre no sistema para configurar a integração.", 401)
+    db = get_db()
+    google_agenda.desconectar(db, usuario)
+    db.commit()
+    return jsonify(google_agenda.estado_tela(db, usuario))
+
+
+@bp.post("/api/integracoes/google/sincronizar")
+def google_sincronizar():
+    """Envia ao Google o que mudou (todas as contas). `forcar`: tenta de novo os erros do usuário; `visita_id`: só ela."""
+    body = request.get_json(silent=True) or {}
+    db = get_db()
+    forcar = bool(body.get("forcar"))
+    try:
+        visita = int(body["visita_id"]) if body.get("visita_id") else None
+    except (TypeError, ValueError):
+        return error("Tarefa inválida.")
+    resultado = google_agenda.sincronizar(db, forcar=forcar, usuario=_usuario() if forcar else None, visita_id=visita)
+    db.commit()
+    return jsonify(resultado)
+
+
+@bp.get("/integracoes/google/conectar")
+def google_conectar():
+    if not _usuario():
+        return redirect("/#configuracoes?google=sem-usuario")
+    try:
+        url, cookie = google_agenda.iniciar(request.url_root)
+    except google_agenda.IntegracaoErro:
+        return redirect("/#configuracoes?google=nao-configurado")
+    from .autenticacao import _seguro
+    resposta = redirect(url)
+    resposta.set_cookie(COOKIE_GOOGLE, cookie, max_age=600, httponly=True, secure=_seguro(), samesite="Lax",
+                        path="/integracoes/google")
+    return resposta
+
+
+@bp.get("/integracoes/google/retorno")
+def google_retorno():
+    from .autenticacao import _seguro
+    resultado = "conectado"
+    if request.args.get("error") or not request.args.get("code"):
+        resultado = "negado"
+    else:
+        db = get_db()
+        try:
+            google_agenda.concluir(db, _usuario(), request.url_root, request.args["code"],
+                                   request.args.get("state", ""), request.cookies.get(COOKIE_GOOGLE, ""))
+            db.commit()
+        except google_agenda.IntegracaoErro as exc:
+            db.rollback()
+            current_app.logger.warning("Google Agenda: conexão não concluída (%s)", exc.status)
+            resultado = "erro"
+    resposta = redirect(f"/#configuracoes?google={resultado}")
+    resposta.delete_cookie(COOKIE_GOOGLE, path="/integracoes/google", secure=_seguro(), httponly=True, samesite="Lax")
+    return resposta

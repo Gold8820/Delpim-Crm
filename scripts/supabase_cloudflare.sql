@@ -195,6 +195,52 @@ BEGIN
     END IF;
 END $$;
 
+-- 6e) Google Agenda (rodada 29). Só adições: contas Google por usuário (tokens cifrados pelo Worker com
+--     GOOGLE_TOKEN_KEY; o banco guarda só o texto cifrado) e o controle de sincronização das tarefas.
+CREATE TABLE IF NOT EXISTS public.google_contas (
+    usuario_email TEXT PRIMARY KEY,
+    google_email TEXT,
+    vendedor TEXT,
+    refresh_token TEXT NOT NULL,
+    access_token TEXT,
+    access_expira TIMESTAMPTZ,
+    lembretes TEXT NOT NULL DEFAULT '[1440, 30]',
+    duracao INTEGER NOT NULL DEFAULT 60 CHECK (duracao BETWEEN 5 AND 480),
+    app_url TEXT,
+    status TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'reconectar')),
+    ultimo_erro TEXT,
+    conectado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+    atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_google_contas_vendedor ON public.google_contas (lower(vendedor)) WHERE vendedor IS NOT NULL;
+CREATE TABLE IF NOT EXISTS public.google_eventos (
+    visita_id BIGINT NOT NULL,
+    usuario_email TEXT NOT NULL,
+    evento_id TEXT NOT NULL,
+    estado TEXT NOT NULL CHECK (estado IN ('pendente', 'sincronizado', 'erro', 'cancelado')),
+    versao TEXT,
+    tentativas INTEGER NOT NULL DEFAULT 0,
+    erro TEXT,
+    atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (visita_id, usuario_email)
+);
+CREATE INDEX IF NOT EXISTS idx_google_eventos_estado ON public.google_eventos (usuario_email, estado);
+ALTER TABLE public.google_contas ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.google_eventos ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.google_contas, public.google_eventos FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.google_contas, public.google_eventos TO app_clientes;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'google_contas'
+                   AND policyname = 'app_clientes_acesso') THEN
+        CREATE POLICY app_clientes_acesso ON public.google_contas FOR ALL TO app_clientes USING (true) WITH CHECK (true);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'google_eventos'
+                   AND policyname = 'app_clientes_acesso') THEN
+        CREATE POLICY app_clientes_acesso ON public.google_eventos FOR ALL TO app_clientes USING (true) WITH CHECK (true);
+    END IF;
+END $$;
+
 -- 7) Conferência: RLS ligado, política presente, nenhum privilégio para anon/authenticated.
 SELECT c.relname AS tabela,
        c.relrowsecurity AS rls_ativo,

@@ -16,8 +16,20 @@ import defusedxml.ElementTree  # noqa: F401  leitura segura de .xls (XML)
 from workers import wsgi
 
 from clientes import create_app
+from clientes.db import get_db
 from clientes import autenticacao, cloudflare, configs, contracts, importer  # noqa: F401
 
 app = create_app(cloudflare=True)
 
-Default = wsgi.entrypoint(app)
+class Default(wsgi.entrypoint(app)):
+    """Requisições (fetch) pela aplicação Flask; o agendamento (Cron Trigger) envia ao Google Agenda as tarefas
+    que mudaram — sem depender de alguém abrir o sistema. Sem a integração configurada, não faz chamadas."""
+
+    async def scheduled(self, controller, env, ctx):
+        from clientes import google_agenda
+        with app.test_request_context("/__agendamento", environ_overrides={"workers.env": env}):
+            try:
+                resultado = google_agenda.sincronizar(get_db())
+                print(f"google_agenda: {resultado}")      # só contagens (nunca tokens)
+            except Exception as exc:  # noqa: BLE001 - o agendamento não pode derrubar o Worker
+                print(f"google_agenda: falha {type(exc).__name__}")
