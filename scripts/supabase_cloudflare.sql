@@ -303,6 +303,10 @@ BEGIN
     END IF;
 END $$;
 
+-- 6h) Tarefas: quem criou a atividade (rodada 35). Só adição: coluna vazia; as tarefas antigas ficam sem o dado
+--     e as automáticas aparecem como "Sistema".
+ALTER TABLE public.visitas ADD COLUMN IF NOT EXISTS criado_por TEXT;
+
 -- 7) Conferência: RLS ligado, política presente, nenhum privilégio para anon/authenticated.
 SELECT c.relname AS tabela,
        c.relrowsecurity AS rls_ativo,

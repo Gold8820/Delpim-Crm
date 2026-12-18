@@ -22,6 +22,27 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 
 ## 4. ESTADO ATUAL
 
+### Rodada 35 — Tarefas · Listagem em cartões de atividade (referência: Agendor)
+- Cabeçalho "Atividades" (Listagem e Calendário): Importar, Exportar, Listagem | Calendário, "Integrar com Google Agenda"
+  (abre Configurações → Integrações).
+- Barra: tipo por ícones (presencial, WhatsApp, HOMIO; clicar de novo limpa), Todas | Pendentes | Finalizadas (status
+  agendada / realizada; só filtram), "Agendadas para / Criadas em / Finalizadas em" + período (`campo` = data, criado,
+  realizada em `visitas._filtro_lista`).
+- Linha: "+ Adicionar atividade" com menu de tipo, pesquisa, ordem (padrão "mais urgentes primeiro" =
+  `ORDENS["urgentes"]`: pendentes por prazo, depois encerradas), total, Etapa, Responsável, Etapas.
+- Cartão (`cartaoTarefa` em calendario.js): topo cliente + negócio; tipo, "Criada dd/mmm hh:mm", etapa, Google; prazo
+  (amarelo, azul hoje, vermelho atrasado) e caixa Finalizar (mesma regra de antes: horário real no servidor);
+  observações; rodapé Criada por / Responsáveis (iniciais), etapa, editar, excluir.
+- Nova coluna `visitas.criado_por` (seção 6h do SQL). Antigas: "—"; automáticas: "Sistema". `criado_br` = criado_em
+  convertido para Brasília (criado_em segue o relógio do servidor, UTC no Worker).
+- Excluir (`DELETE /api/visitas/<id>`): só manual e pendente; realizada/cancelada/não realizada = histórico (409);
+  automática → usar a etapa Cancelada (409). O Google cancela o evento na reconciliação.
+- Exportar: `GET /api/visitas/exportar.csv` com os filtros da lista (até 20.000).
+- Importar: planilha lida no navegador (planilhas.js) → `POST /api/visitas/importar` confere (cliente por CPF/CNPJ ou
+  código, data, hora, tipo) e só grava com `confirmar` e zero erros; repetidas (cliente+data+hora+tipo) ignoradas;
+  até 2.000 linhas; gravação em lote (jsonb_to_recordset). Modelo: `/api/visitas/importacao/modelo.csv`.
+- Testes: tests/test_atividades.py; test_visitas ajustado (excluir realizada → 409 em vez de 405).
+
 ### Rodada 34 — Calendário dentro de Tarefas, ordem dos cartões, tarefas ligadas a negócios
 - Menu com 7 itens (Calendário saiu): `#calendario` continua existindo, mas é a visualização "Calendário" de Tarefas (título "Tarefas", menu Tarefas aceso). Calendário ganhou a vista **Semana** (domingo a sábado, todas as tarefas do dia, sem "+ mais").
 - Lista de tarefas: **Ordenar** (data ↑/↓, cliente, responsável, tipo) — `GET /api/visitas?ordem=` (`visitas.ORDENS`; chave desconhecida = data).

@@ -292,7 +292,8 @@ def test_tarefa_realizada_nao_e_alterada_nem_apagada(client, consulta):
         r = client.put(f"/api/visitas/{v['id']}", json=mudanca)
         assert r.status_code == 409 and "não pode ser alterada" in r.json["erro"]
     assert editar(client, v["id"], observacoes="ok — retorno")["visita"]["observacoes"].endswith("retorno")
-    assert client.delete(f"/api/visitas/{v['id']}").status_code == 405
+    r = client.delete(f"/api/visitas/{v['id']}")                   # tarefa realizada é histórico: não é excluída
+    assert r.status_code == 409 and consulta("SELECT id FROM visitas WHERE id = %s", (v["id"],))
     nova(client, cid, "2026-12-07", status="realizada")
     assert [h["data"] for h in ficha(client, cid)["historico"]] == ["2026-12-07", "2026-12-02"]
 

@@ -344,6 +344,7 @@ _ADDITIONS = {
     "contratos": {"observacoes": "TEXT", "dados_extras": "JSONB NOT NULL DEFAULT '{}'::jsonb"},
     # quadro (Kanban): coluna da tarefa (vazia = coluna de entrada do status)
     "visitas": {"etapa": "TEXT", "finalizada_em": "TEXT", "finalizada_por": "TEXT",
+                "criado_por": "TEXT",   # quem criou a tarefa (e-mail do login); vazio nas antigas e nas automáticas
                 # oportunidade (Negócios) a que a tarefa se refere; excluir o negócio só desfaz o vínculo
                 "negocio_id": "BIGINT REFERENCES negocios (id) ON DELETE SET NULL"},
     "negocios": {"ordem": "DOUBLE PRECISION NOT NULL DEFAULT 0"},

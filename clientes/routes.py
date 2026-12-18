@@ -1,6 +1,7 @@
 """Rotas da aplicação (páginas e API JSON)."""
 from __future__ import annotations
 
+import io
 import hashlib
 import json
 import re
@@ -904,7 +905,8 @@ def visitas_list():
     db = get_db()
     filtros = {"de": a.get("de"), "ate": a.get("ate"), "status": a.get("status", ""), "vendedor": a.get("vendedor", ""),
                "cliente_id": a.get("cliente_id", type=int), "tipo": a.get("tipo", ""),
-               "q": a.get("q", ""), "etapa": a.get("etapa", ""), "negocio_id": a.get("negocio_id", type=int)}
+               "q": a.get("q", ""), "etapa": a.get("etapa", ""), "negocio_id": a.get("negocio_id", type=int),
+               "campo": a.get("campo", "data")}
     ordem = a.get("ordem", "data")
     corpo = {"hoje": visitas.hoje().isoformat(), "status": visitas.STATUS}
     pagina = a.get("pagina", type=int)
@@ -919,6 +921,66 @@ def visitas_list():
     else:
         corpo["visitas"] = visitas.listar(db, **filtros, ordem=ordem)
     return jsonify(corpo)
+
+
+@bp.get("/api/visitas/exportar.csv")
+def visitas_exportar():
+    """Atividades com os mesmos filtros da lista (até 20.000), em CSV para o Excel (separador ;)."""
+    import csv
+    a = request.args
+    db = get_db()
+    filtros = {"de": a.get("de"), "ate": a.get("ate"), "status": a.get("status", ""), "vendedor": a.get("vendedor", ""),
+               "tipo": a.get("tipo", ""), "q": a.get("q", ""), "etapa": a.get("etapa", ""), "campo": a.get("campo", "data")}
+    linhas = visitas.listar(db, **filtros, limite=20000, ordem=a.get("ordem", "data"))
+    buffer = io.StringIO()
+    w = csv.writer(buffer, delimiter=";")
+    w.writerow(["Código", "Cliente", "Tipo", "Data", "Hora", "Responsável", "Etapa", "Status", "Negócio",
+                "Observações", "Criada em", "Criada por", "Realizada em", "Finalizada em", "Finalizada por", "Origem"])
+    br = lambda d: f"{d[8:10]}/{d[5:7]}/{d[:4]}" if d and len(d) >= 10 else ""  # noqa: E731
+    for v in linhas:
+        w.writerow([v["codigo"], v["cliente_nome"], v["tipo_rotulo"], br(v["data"]), v["hora"] or "", v["vendedor"] or "",
+                    v.get("etapa_nome") or "", v["status_rotulo"], v.get("negocio_titulo") or "", v["observacoes"] or "",
+                    (br(v["criado_br"]) + " " + v["criado_br"][11:16]) if v.get("criado_br") else "",
+                    v.get("criado_por") or ("Sistema" if v["origem"] == "automatica" else ""), br(v["realizada_em"]),
+                    (v.get("finalizada_em") or "").replace("T", " ")[:16], v.get("finalizada_por") or "",
+                    v["origem_rotulo"]])
+    return Response("\ufeff" + buffer.getvalue(), content_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="atividades.csv"'})
+
+
+@bp.get("/api/visitas/importacao/modelo.csv")
+def visitas_importacao_modelo():
+    return Response("\ufeff" + visitas.modelo_importacao_csv(), content_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="modelo-atividades.csv"'})
+
+
+@bp.post("/api/visitas/importar")
+def visitas_importar():
+    """Importação de atividades: sem `confirmar` só confere (nada é gravado); com `confirmar` grava tudo de uma vez,
+    e só se nenhuma linha tiver erro."""
+    body = request.get_json(silent=True) or {}
+    db = get_db()
+    try:
+        r = visitas.importar(db, body.get("linhas"), _usuario(), confirmar=bool(body.get("confirmar")))
+        if body.get("confirmar"):
+            db.commit()
+    except visitas.VisitaErro as exc:
+        db.rollback()
+        return _visita_erro(exc)
+    return jsonify(r)
+
+
+@bp.delete("/api/visitas/<int:visita_id>")
+def visitas_excluir(visita_id: int):
+    db = get_db()
+    try:
+        cliente_id = visitas.excluir(db, visita_id)
+        visitas.sincronizar(db, [cliente_id])
+        db.commit()
+    except visitas.VisitaErro as exc:
+        db.rollback()
+        return _visita_erro(exc)
+    return jsonify({"ok": True})
 
 
 @bp.get("/api/visitas/tela")

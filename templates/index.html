@@ -45,15 +45,16 @@
       </section>
 
       <section id="view-tasks" hidden>
-        <header class="page-header">
+        <header class="page-header at-cabecalho">
           <div>
-            <h1>Tarefas</h1>
-            <p class="muted" id="tk-sub">&nbsp;</p>
+            <h1>Atividades</h1>
           </div>
-          <div class="actions">
-            <div class="chips vista-tarefas" role="group" aria-label="Visualização das tarefas">
-              <a class="chip ativo" href="#tarefas" aria-current="page">Lista</a><a class="chip" href="#calendario">Calendário</a></div>
-            <button class="btn btn-primary" type="button" data-nova-tarefa>+ Adicionar tarefa</button>
+          <div class="actions at-acoes-topo">
+            <button type="button" class="btn-texto" data-at-importar title="Importar atividades de uma planilha (.xlsx, .xls ou .csv)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a5 5 0 01-.6-10A6 6 0 0118 9a4.5 4.5 0 01-1 9M12 12v9M9 15l3-3 3 3"/></svg>Importar</button>
+            <a class="btn-texto" href="/api/visitas/exportar.csv" data-at-exportar title="Baixar as atividades filtradas em planilha (CSV)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Exportar</a>
+            <div class="at-vistas vista-tarefas" role="group" aria-label="Visualização das atividades">
+              <a href="#tarefas" class="ativo" aria-current="page"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>Listagem</a><a href="#calendario"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>Calendário</a></div>
+            <button type="button" class="btn at-google" data-at-google aria-label="Integrar com Google Agenda" title="Integrar com Google Agenda"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M9 15l2 2 4-4"/></svg><span>Integrar com Google Agenda</span></button>
           </div>
         </header>
         <div id="tarefas-tela"></div>
@@ -206,15 +207,16 @@
       </div>
 
       <section id="view-calendar" hidden>
-        <header class="page-header">
+        <header class="page-header at-cabecalho">
           <div>
-            <h1>Tarefas</h1>
-            <p class="muted">As mesmas tarefas da lista, por mês, semana e dia. Clique em um dia para ver e adicionar tarefas. Visitas
-              realizadas atualizam a última visita do cliente e, com a frequência por curva e região configurada, o sistema agenda a próxima.</p>
+            <h1>Atividades</h1>
           </div>
-          <div class="actions">
-            <div class="chips vista-tarefas" role="group" aria-label="Visualização das tarefas">
-              <a class="chip" href="#tarefas">Lista</a><a class="chip ativo" href="#calendario" aria-current="page">Calendário</a></div>
+          <div class="actions at-acoes-topo">
+            <button type="button" class="btn-texto" data-at-importar title="Importar atividades de uma planilha (.xlsx, .xls ou .csv)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a5 5 0 01-.6-10A6 6 0 0118 9a4.5 4.5 0 01-1 9M12 12v9M9 15l3-3 3 3"/></svg>Importar</button>
+            <a class="btn-texto" href="/api/visitas/exportar.csv" data-at-exportar title="Baixar as atividades filtradas em planilha (CSV)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Exportar</a>
+            <div class="at-vistas vista-tarefas" role="group" aria-label="Visualização das atividades">
+              <a href="#tarefas"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>Listagem</a><a href="#calendario" class="ativo" aria-current="page"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>Calendário</a></div>
+            <button type="button" class="btn at-google" data-at-google aria-label="Integrar com Google Agenda" title="Integrar com Google Agenda"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M9 15l2 2 4-4"/></svg><span>Integrar com Google Agenda</span></button>
           </div>
         </header>
         <div id="calendario-tela"></div>

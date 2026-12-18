@@ -291,6 +291,11 @@ def _serialize(r, curvas: dict, ref: date, tipos: dict) -> dict:
                            "regiao1", "criado_em", "atualizado_em")}
     d["finalizada_em"], d["finalizada_por"] = r.get("finalizada_em"), r.get("finalizada_por")
     d["negocio_id"], d["negocio_titulo"] = r.get("negocio_id"), r.get("negocio_titulo")
+    d["criado_por"] = r.get("criado_por")
+    d["criado_br"] = _criado_br(r["criado_em"])
+    # excluir: só tarefa manual ainda pendente (realizadas, canceladas e não realizadas são histórico; a automática
+    # voltaria na próxima geração — para tirá-la da agenda, a etapa Cancelada)
+    d["pode_excluir"] = r["status"] == "agendada" and r["origem"] == "manual"
     d["status_rotulo"] = STATUS.get(r["status"], r["status"])
     d["origem_rotulo"] = ORIGENS.get(r["origem"], r["origem"])
     d["tipo_rotulo"] = tipos.get(r["tipo"], {}).get("rotulo", r["tipo"])
@@ -302,6 +307,15 @@ def _serialize(r, curvas: dict, ref: date, tipos: dict) -> dict:
         from .google_agenda import endereco
         d["endereco"] = endereco(r)
     return d
+
+
+def _criado_br(valor) -> str | None:
+    """criado_em (gravado por repository.now(), no horário do servidor — UTC no Worker) em Brasília, AAAA-MM-DDTHH:MM."""
+    try:
+        d = datetime.fromisoformat(str(valor))
+    except (TypeError, ValueError):
+        return None
+    return d.astimezone(FUSO_BRASILIA).strftime("%Y-%m-%dT%H:%M")
 
 
 def _serializar(db, rows, cfg_quadro=None) -> list[dict]:
@@ -338,16 +352,20 @@ def sem_acento_sql(expr: str) -> str:
             "'aaaaaeeeeiiiiooooouuuucn')")
 
 
+CAMPOS_DATA = {"data": "v.data", "criado": "left(v.criado_em, 10)", "realizada": "v.realizada_em"}
+
+
 def _filtro_lista(de=None, ate=None, status="", vendedor="", cliente_id=None, tipo="", q="", etapa="",
-                  db=None, negocio_id=None) -> tuple[str, list]:
+                  db=None, negocio_id=None, campo="data") -> tuple[str, list]:
     """Condições da lista de tarefas (alias v = visitas, c = clientes). `etapa`: a coluna/etapa da tarefa (Pendente,
     Em andamento, Realizada...), pela mesma regra do quadro; `q`: cliente (código, nome, CNPJ), responsável ou
     observações — cada palavra precisa aparecer em algum deles."""
     where, params = ["1=1"], []
+    col = CAMPOS_DATA.get(campo, "v.data")      # período por: data agendada, data de criação ou de realização
     if _data(de):
-        where.append("v.data >= %s"); params.append(de)
+        where.append(f"{col} >= %s"); params.append(de)
     if _data(ate):
-        where.append("v.data <= %s"); params.append(ate)
+        where.append(f"{col} <= %s"); params.append(ate)
     if status in STATUS:
         where.append("v.status = %s"); params.append(status)
     elif status == "atrasada":
@@ -381,6 +399,9 @@ def _filtro_lista(de=None, ate=None, status="", vendedor="", cliente_id=None, ti
 # Ordenação da lista de tarefas (a chave vem da tela; qualquer outra vale "data"). O id no fim deixa a ordem estável
 # entre as páginas.
 ORDENS = {
+    # mais urgentes primeiro: pendentes pelo prazo (atrasadas no topo); depois as encerradas, das mais recentes
+    "urgentes": "(v.status <> 'agendada'), CASE WHEN v.status = 'agendada' THEN v.data END, "
+                "CASE WHEN v.status = 'agendada' THEN v.hora END NULLS FIRST, v.data DESC, v.hora DESC NULLS LAST, v.id",
     "data": "v.data, v.hora NULLS FIRST, v.id",
     "data_desc": "v.data DESC, v.hora DESC NULLS LAST, v.id DESC",
     "cliente": "lower(coalesce(c.nome_fantasia, c.razao_social)), v.data, v.id",
@@ -390,16 +411,16 @@ ORDENS = {
 
 
 def listar(db, de=None, ate=None, status="", vendedor="", cliente_id=None, tipo="", limite=5000,
-           offset=0, q="", etapa="", ordem="data", negocio_id=None) -> list[dict]:
-    where, params = _filtro_lista(de, ate, status, vendedor, cliente_id, tipo, q, etapa, db, negocio_id)
+           offset=0, q="", etapa="", ordem="data", negocio_id=None, campo="data") -> list[dict]:
+    where, params = _filtro_lista(de, ate, status, vendedor, cliente_id, tipo, q, etapa, db, negocio_id, campo)
     rows = db.execute(_SELECT + "WHERE " + where + " ORDER BY " + ORDENS.get(ordem, ORDENS["data"])
                       + " LIMIT %s OFFSET %s", params + [limite, max(0, int(offset))]).fetchall()
     return _serializar(db, rows)
 
 
 def contar(db, de=None, ate=None, status="", vendedor="", cliente_id=None, tipo="", q="", etapa="",
-           negocio_id=None) -> int:
-    where, params = _filtro_lista(de, ate, status, vendedor, cliente_id, tipo, q, etapa, db, negocio_id)
+           negocio_id=None, campo="data") -> int:
+    where, params = _filtro_lista(de, ate, status, vendedor, cliente_id, tipo, q, etapa, db, negocio_id, campo)
     juntar = " JOIN clientes c ON c.id = v.cliente_id" if q and q.strip() else ""
     return db.execute("SELECT COUNT(*) FROM visitas v" + juntar + " WHERE " + where, params).fetchone()[0]
 
@@ -538,10 +559,10 @@ def criar(db, body: dict, usuario: str | None = None) -> int:
     stamp = now()
     novo = db.execute(
         "INSERT INTO visitas (cliente_id, data, hora, vendedor, observacoes, status, origem, tipo, realizada_em, "
-        "finalizada_em, finalizada_por, negocio_id, criado_em, atualizado_em) "
-        "VALUES (%s, %s, %s, %s, %s, %s, 'manual', %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        "finalizada_em, finalizada_por, negocio_id, criado_por, criado_em, atualizado_em) "
+        "VALUES (%s, %s, %s, %s, %s, %s, 'manual', %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
         (cliente_id, v["data"], v["hora"], v["vendedor"], v["observacoes"], v["status"], v["tipo"], realizada_em,
-         finalizada_em, finalizada_por, negocio_id, stamp, stamp)).fetchone()[0]
+         finalizada_em, finalizada_por, negocio_id, usuario, stamp, stamp)).fetchone()[0]
     if realizada_em and v["tipo"] == TIPO_VISITA:
         _atualizar_ultima(db, cliente_id)
     return novo
@@ -727,3 +748,182 @@ def _cliente(r, curvas) -> dict:
     return {"cliente_id": r["id"], "codigo": r["codigo"], "nome": r["nome"], "vendedor": r["vendedor"],
             "regiao1": r["regiao1"], "ultima_visita_realizada": r["ultima_visita_realizada"],
             "curva_atual": curvas.get(r["id"])}
+
+
+# --------------------------------------------------------------------------- excluir
+def excluir(db, visita_id: int) -> int:
+    """Exclui uma tarefa manual ainda pendente. Tarefas realizadas, canceladas ou não realizadas fazem parte do
+    histórico e não são excluídas; a automática voltaria na próxima geração (para tirá-la da agenda: Cancelada).
+    O evento no Google Agenda (se houver) é cancelado pela sincronização. Retorna o cliente da tarefa."""
+    r = db.execute("SELECT cliente_id, status, origem FROM visitas WHERE id = %s", (visita_id,)).fetchone()
+    if r is None:
+        raise VisitaErro("Tarefa não encontrada.", status=404)
+    if r["status"] != "agendada":
+        raise VisitaErro("Tarefas realizadas, canceladas ou não realizadas fazem parte do histórico e não podem ser "
+                         "excluídas.", status=409)
+    if r["origem"] != "manual":
+        raise VisitaErro("Tarefa automática (regra de frequência): para tirá-la da agenda, mude a etapa para "
+                         "Cancelada.", status=409)
+    db.execute("DELETE FROM visitas WHERE id = %s", (visita_id,))
+    return r["cliente_id"]
+
+
+# --------------------------------------------------------------------------- importar tarefas
+# A planilha é lida no navegador (static/planilhas.js) e chega como linhas [número, [células]]. A primeira linha
+# preenchida é o cabeçalho. Cliente pelo CPF/CNPJ ou pelo código; nada é gravado enquanto houver erro.
+MAX_IMPORTACAO = 2000
+_COLUNAS_IMPORTACAO = {
+    "documento": {"cpfcnpj", "cnpjcpf", "cnpj", "cpf", "documento", "doc"},
+    "codigo": {"codigo", "codigocliente", "codcliente", "clientecodigo", "cod"},
+    "cliente": {"cliente"},
+    "data": {"data", "prazo", "dataagendada", "datadatarefa", "dataatividade", "vencimento", "agendadapara"},
+    "hora": {"hora", "horario", "horadatarefa"},
+    "tipo": {"tipo", "atividade", "tipodeatividade", "tipodatarefa"},
+    "vendedor": {"responsavel", "vendedor", "responsaveis"},
+    "observacoes": {"observacoes", "observacao", "descricao", "obs", "detalhes"},
+}
+_TIPOS_TEXTO = {"presencial": "presencial", "visita": "presencial", "visitar": "presencial",
+                "visitapresencial": "presencial", "whatsapp": "whatsapp", "zap": "whatsapp", "wpp": "whatsapp",
+                "contatoporwhatsapp": "whatsapp", "homio": "homio", "acaohomio": "homio"}
+
+
+def modelo_importacao_csv() -> str:
+    return ("CPF/CNPJ;Código;Data;Hora;Tipo;Responsável;Observações\r\n"
+            "12.345.678/0001-90;;20/01/2027;10:00;Visita presencial;Ana;Apresentar a renovação\r\n")
+
+
+def _celula_texto(v) -> str:
+    if isinstance(v, dict) and "$d" in v:
+        return str(v["$d"])
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    return re.sub(r"\s+", " ", str(v if v is not None else "")).strip()
+
+
+def _data_planilha(v) -> str | None:
+    if isinstance(v, dict) and "$d" in v:
+        return str(v["$d"])[:10] if _data(str(v["$d"])[:10]) else None
+    s = _celula_texto(v)
+    m = re.match(r"^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$", s)
+    if m:
+        d, mth, y = m.groups()
+        y = ("20" + y) if len(y) == 2 else y
+        s = f"{y}-{int(mth):02d}-{int(d):02d}"
+    return s[:10] if _data(s[:10]) else None
+
+
+def _hora_planilha(v) -> str:
+    if isinstance(v, dict) and "$d" in v:
+        t = str(v["$d"])[11:16]
+        return "" if t in ("", "00:00") else t
+    if isinstance(v, (int, float)) and 0 <= v < 1:            # fração do dia (Excel)
+        minutos = round(v * 1440)
+        return f"{minutos // 60:02d}:{minutos % 60:02d}"
+    s = _celula_texto(v)
+    m = re.match(r"^(\d{1,2})[:hH](\d{2})", s)
+    return f"{int(m.group(1)):02d}:{m.group(2)}" if m else s
+
+
+def importar(db, linhas, usuario: str | None = None, confirmar: bool = False) -> dict:
+    from .importer import slug
+    from .validation import _documento
+    if not isinstance(linhas, list):
+        raise VisitaErro("Planilha inválida.")
+    linhas = [ln for ln in linhas if isinstance(ln, list) and len(ln) == 2 and isinstance(ln[1], list)
+              and any(_celula_texto(c) for c in ln[1])]
+    if not linhas:
+        raise VisitaErro("A planilha está vazia.")
+    cab, dados = linhas[0][1], linhas[1:]
+    if len(dados) > MAX_IMPORTACAO:
+        raise VisitaErro(f"Envie no máximo {MAX_IMPORTACAO} tarefas por vez (a planilha tem {len(dados)}).")
+    col = {}
+    for i, nome in enumerate(cab):
+        s = slug(_celula_texto(nome))
+        for campo, nomes in _COLUNAS_IMPORTACAO.items():
+            if s in nomes and campo not in col:
+                col[campo] = i
+    faltam = []
+    if not ({"documento", "codigo", "cliente"} & col.keys()):
+        faltam.append("CPF/CNPJ ou Código do cliente")
+    if "data" not in col:
+        faltam.append("Data")
+    if faltam:
+        raise VisitaErro("Colunas obrigatórias não encontradas no cabeçalho: " + ", ".join(faltam) + ".")
+
+    def cel(cells, campo):
+        i = col.get(campo)
+        return cells[i] if i is not None and i < len(cells) else None
+
+    brutas, docs, codigos = [], set(), set()
+    for n, cells in dados:
+        doc = _celula_texto(cel(cells, "documento"))
+        cod = _celula_texto(cel(cells, "codigo")) or _celula_texto(cel(cells, "cliente"))
+        doc_c = _documento(doc)[0] if doc else ""
+        if doc_c:
+            docs.add(doc_c)
+        if cod:
+            codigos.add(cod.lower())
+            if not doc_c and re.sub(r"\D", "", cod):
+                docs.add(_documento(cod)[0])
+        brutas.append((n, cells, doc, doc_c, cod))
+    achados = db.execute("SELECT id, lower(codigo) AS codigo, cnpj, coalesce(nome_fantasia, razao_social) AS nome "
+                         "FROM clientes WHERE cnpj = ANY(%s::text[]) OR lower(codigo) = ANY(%s::text[])",
+                         (sorted(docs), sorted(codigos))).fetchall()
+    por_doc = {r["cnpj"]: r for r in achados if r["cnpj"]}
+    por_cod = {r["codigo"]: r for r in achados}
+
+    erros, validas = [], []
+    for n, cells, doc, doc_c, cod in brutas:
+        cli = por_doc.get(doc_c) if doc_c else None
+        if cli is None and cod:
+            cli = por_cod.get(cod.lower()) or (por_doc.get(_documento(cod)[0]) if re.sub(r"\D", "", cod) else None)
+        msgs = []
+        if cli is None:
+            msgs.append(f"cliente não encontrado ({doc or cod})" if doc or cod
+                        else "informe o CPF/CNPJ ou o código do cliente")
+        tipo_txt = slug(_celula_texto(cel(cells, "tipo")))
+        tipo = _TIPOS_TEXTO.get(tipo_txt) if tipo_txt else TIPO_VISITA
+        if tipo is None:
+            msgs.append(f"tipo “{_celula_texto(cel(cells, 'tipo'))}” desconhecido (use Visita presencial, WhatsApp ou HOMIO)")
+        data_txt = _data_planilha(cel(cells, "data"))
+        hora = _hora_planilha(cel(cells, "hora")) if "hora" in col else _hora_planilha(cel(cells, "data"))
+        v, e = _limpar({"data": data_txt, "hora": hora, "vendedor": _celula_texto(cel(cells, "vendedor")),
+                        "observacoes": _celula_texto(cel(cells, "observacoes")), "tipo": tipo or TIPO_VISITA},
+                       parcial=False)
+        msgs += [f"{m[0].lower()}{m[1:]}" for m in e.values()]
+        if msgs:
+            erros.append({"linha": n, "mensagem": "; ".join(msgs)})
+        else:
+            validas.append({"linha": n, "cliente_id": cli["id"], "cliente_nome": cli["nome"], **v})
+
+    # repetidas: mesma tarefa (cliente, data, horário e tipo) já cadastrada ou duas vezes na planilha
+    existentes = set()
+    if validas:
+        existentes = {(r["cliente_id"], r["data"], r["hora"] or "", r["tipo"]) for r in db.execute(
+            "SELECT v.cliente_id, v.data, v.hora, v.tipo FROM visitas v JOIN jsonb_to_recordset(%s::jsonb) "
+            "AS x(cliente_id bigint, data text) ON x.cliente_id = v.cliente_id AND x.data = v.data",
+            (json.dumps([{"cliente_id": t["cliente_id"], "data": t["data"]} for t in validas]),)).fetchall()}
+    novas, repetidas, vistas = [], [], set()
+    for t in validas:
+        chave = (t["cliente_id"], t["data"], t["hora"] or "", t["tipo"])
+        (repetidas if chave in existentes or chave in vistas else novas).append(t)
+        vistas.add(chave)
+
+    resumo = {"linhas": len(brutas), "validas": len(novas), "repetidas": [t["linha"] for t in repetidas],
+              "erros": erros[:300], "total_erros": len(erros), "previa": novas[:8], "criadas": 0}
+    if not confirmar:
+        return resumo
+    if erros:
+        raise VisitaErro("Corrija as linhas com erro na planilha antes de importar.")
+    if novas:
+        stamp = now()
+        db.execute(
+            "INSERT INTO visitas (cliente_id, data, hora, vendedor, observacoes, status, origem, tipo, criado_por, "
+            "criado_em, atualizado_em) SELECT cliente_id, data, hora, vendedor, observacoes, 'agendada', 'manual', tipo, "
+            "%s, %s, %s FROM jsonb_to_recordset(%s::jsonb) AS x(cliente_id bigint, data text, hora text, "
+            "vendedor text, observacoes text, tipo text)",
+            (usuario, stamp, stamp, json.dumps([{k: t[k] for k in ("cliente_id", "data", "hora", "vendedor",
+                                                                    "observacoes", "tipo")} for t in novas])))
+        sincronizar(db, sorted({t["cliente_id"] for t in novas}))   # tarefa manual no mês substitui a automática
+    resumo["criadas"] = len(novas)
+    return resumo
