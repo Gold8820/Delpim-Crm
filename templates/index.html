@@ -17,7 +17,6 @@
         <a class="nav-item" title="Clientes" href="#clientes" data-view="clientes"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg><span>Clientes</span></a>
         <a class="nav-item" title="Tarefas" href="#tarefas" data-view="tarefas"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V5a2 2 0 012-2h9"/></svg><span>Tarefas</span></a>
         <a class="nav-item" title="Negócios" href="#negocios" data-view="negocios"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 012-2h4a2 2 0 012 2v2M3 13h18"/></svg><span>Negócios</span></a>
-        <a class="nav-item" title="Calendário" href="#calendario" data-view="calendario"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="17" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>Calendário</span></a>
         <a class="nav-item" title="Relatórios" href="#relatorios" data-view="relatorios"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Relatórios</span></a>
         <a class="nav-item" title="Importação" href="#importacao" data-view="importacao"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg><span>Importação</span></a>
         <a class="nav-item" title="Configurações" href="#configuracoes" data-view="configuracoes"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span>Configurações</span></a>
@@ -209,9 +208,9 @@
       <section id="view-calendar" hidden>
         <header class="page-header">
           <div>
-            <h1>Calendário</h1>
-            <p class="muted">As mesmas tarefas da lista, por mês e por dia. Clique em um dia para ver e adicionar tarefas. Visitas realizadas
-              atualizam a última visita do cliente e, com a frequência por curva e região configurada, o sistema agenda a próxima.</p>
+            <h1>Tarefas</h1>
+            <p class="muted">As mesmas tarefas da lista, por mês, semana e dia. Clique em um dia para ver e adicionar tarefas. Visitas
+              realizadas atualizam a última visita do cliente e, com a frequência por curva e região configurada, o sistema agenda a próxima.</p>
           </div>
           <div class="actions">
             <div class="chips vista-tarefas" role="group" aria-label="Visualização das tarefas">
@@ -427,6 +426,10 @@
             <small class="err" id="vis-err-status"></small></div>
           <div class="field" id="vis-realizada-box" hidden><label for="vis-realizada-em">Realizada em</label><input id="vis-realizada-em" type="date">
             <small class="help">Opcional. Vazio = hoje (dia em que você finaliza). A data agendada não muda.</small><small class="err" id="vis-err-realizada_em"></small></div>
+          <div class="field w-full"><label for="vis-negocio">Oportunidade (Negócios)</label>
+            <select id="vis-negocio"><option value="">Nenhuma</option></select>
+            <small class="help" id="vis-negocio-ajuda">Opcional: ligue a tarefa a uma oportunidade do mesmo cliente. A etapa do negócio não muda.</small>
+            <small class="err" id="vis-err-negocio_id"></small></div>
           <div class="field w-full"><label for="vis-obs">Observações</label><textarea id="vis-obs" rows="4" maxlength="4000"></textarea><small class="err" id="vis-err-observacoes"></small></div>
           <div class="field w-full" id="vis-historico" hidden></div>
         </div>

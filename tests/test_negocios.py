@@ -216,3 +216,91 @@ def test_lista_de_tarefas_filtra_por_etapa_e_pesquisa(client):
     assert [v["id"] for v in lista("q=catalogo")["visitas"]] == [t1]        # observações (sem acento)
     assert lista("q=bia")["total"] == 1                                      # responsável
     assert lista("q=loja&etapa=cancelada")["total"] == 1                     # combinados
+
+
+# --------------------------------------------------------------------------- rodada 34
+
+def _ids(d, etapa):
+    return [x["id"] for x in _coluna(d, etapa)["negocios"]]
+
+
+def test_novo_negocio_entra_no_topo_e_cartoes_podem_ser_reordenados(client, consulta, usuario):
+    a, b, c = (_negocio(client, titulo=t)["id"] for t in ("A", "B", "C"))
+    assert _ids(client.get("/api/negocios").json, "novo") == [c, b, a]        # o mais novo fica em cima
+    # reordenar na mesma etapa: A vai para cima de C; não é mudança de etapa (nada no histórico)
+    r = client.post(f"/api/negocios/{a}/mover", json={"etapa": "novo", "antes_de": c})
+    assert r.status_code == 200 and r.json["negocio"]["etapa"] == "novo"
+    assert _ids(client.get("/api/negocios").json, "novo") == [a, c, b]
+    assert consulta("SELECT COUNT(*) FROM negocios_historico WHERE negocio_id = %s", (a,))[0][0] == 1
+    # sem antes_de: vai para o fim
+    client.post(f"/api/negocios/{a}/mover", json={"etapa": "novo"})
+    assert _ids(client.get("/api/negocios").json, "novo") == [c, b, a]
+    # para outra etapa, numa posição: entre os cartões que já estão lá; mudança de etapa vai para o histórico
+    client.post(f"/api/negocios/{b}/mover", json={"etapa": "em_negociacao"})
+    client.post(f"/api/negocios/{c}/mover", json={"etapa": "em_negociacao"})
+    client.post(f"/api/negocios/{a}/mover", json={"etapa": "em_negociacao", "antes_de": c})
+    d = client.get("/api/negocios").json
+    assert _ids(d, "em_negociacao") == [b, a, c] and _ids(d, "novo") == []
+    assert consulta("SELECT COUNT(*) FROM negocios")[0][0] == 3                # nada duplicado
+    assert [r["etapa_nova"] for r in consulta("SELECT etapa_nova FROM negocios_historico WHERE negocio_id = %s "
+                                              "ORDER BY id", (a,))] == ["Novo negócio", "Em negociação"]
+    # antes_de de outra etapa (ou inexistente) é ignorado: fim da etapa
+    client.post(f"/api/negocios/{b}/mover", json={"etapa": "em_negociacao", "antes_de": 999999})
+    assert _ids(client.get("/api/negocios").json, "em_negociacao") == [a, c, b]
+
+
+def test_filtros_por_periodo_vencidos_e_etapa(client):
+    a = _negocio(client, titulo="Dez", previsao_fechamento="2026-12-20")["id"]
+    b = _negocio(client, titulo="Jan", previsao_fechamento="2027-01-15")["id"]
+    c = _negocio(client, titulo="Vencido", previsao_fechamento="2026-12-01")["id"]
+    d = _negocio(client, titulo="Ganho vencido", previsao_fechamento="2026-11-01")["id"]
+    client.post(f"/api/negocios/{d}/mover", json={"etapa": "ganho"})
+    todos = lambda qs: sorted(x["id"] for col in client.get(f"/api/negocios?{qs}").json["colunas"] for x in col["negocios"])
+    assert todos("de=2026-12-01&ate=2026-12-31") == sorted([a, c])
+    assert todos("de=2027-01-01") == [b]
+    assert todos("vencidos=1") == [c]                       # só em aberto com a previsão já passada
+    r = client.get("/api/negocios?etapa=ganho").json
+    assert todos("etapa=ganho") == [d] and len(r["colunas"]) == 6     # as outras colunas continuam na tela
+    assert r["indicadores"]["total"] == 1 and r["indicadores"]["ganhos"] == 1
+
+
+def test_tarefas_ligadas_ao_negocio(client, consulta):
+    cid = _cliente(client, "50", "Mercado Sol")
+    outro = _cliente(client, "51", "Outro Ltda")
+    n = _negocio(client, titulo="Ampliação", cliente_id=cid, empresa=None)["id"]
+    prospect = _negocio(client, titulo="Sem cadastro")["id"]
+    r = client.post("/api/visitas", json={"cliente_id": cid, "data": "2026-12-15", "tipo": "whatsapp",
+                                          "negocio_id": n, "observacoes": "Enviar proposta"})
+    assert r.status_code == 201 and r.json["visita"]["negocio_id"] == n
+    assert r.json["visita"]["negocio_titulo"] == "Ampliação"
+    t1 = r.json["visita"]["id"]
+    t2 = _tarefa(client, cid, "2026-12-16")
+    # negócio de outro cliente, ou de prospecção sem cliente: recusado
+    assert client.post("/api/visitas", json={"cliente_id": outro, "data": "2026-12-15", "negocio_id": n}).status_code == 400
+    assert client.put(f"/api/visitas/{t2}", json={"negocio_id": prospect}).status_code == 400
+    assert client.put(f"/api/visitas/{t2}", json={"negocio_id": n}).status_code == 200
+    d = client.get(f"/api/negocios/{n}").json
+    assert sorted(t["id"] for t in d["tarefas"]) == sorted([t1, t2]) and d["tarefas_total"] == 2
+    assert client.get(f"/api/visitas?pagina=1&negocio_id={n}").json["total"] == 2
+    # ligar tarefas não muda a etapa do negócio nem cria negócio
+    assert client.get(f"/api/negocios/{n}").json["negocio"]["etapa"] == "novo"
+    assert consulta("SELECT COUNT(*) FROM negocios")[0][0] == 2
+    # desligar e excluir o negócio: as tarefas continuam (só perdem o vínculo)
+    assert client.put(f"/api/visitas/{t2}", json={"negocio_id": None}).json["visita"]["negocio_id"] is None
+    assert client.delete(f"/api/negocios/{n}").status_code == 200
+    assert [(r["id"], r["negocio_id"]) for r in consulta("SELECT id, negocio_id FROM visitas ORDER BY id")] \
+        == [(t1, None), (t2, None)]
+
+
+def test_lista_de_tarefas_ordenacao(client):
+    a = _cliente(client, "60", "Zeta Comércio")
+    b = _cliente(client, "61", "Alfa Serviços")
+    t1 = _tarefa(client, a, "2026-12-10", vendedor="Carla")
+    t2 = _tarefa(client, b, "2026-12-20", vendedor="Bruno")
+    t3 = _tarefa(client, b, "2026-12-15", vendedor="")
+    ordem = lambda o: [v["id"] for v in client.get(f"/api/visitas?pagina=1&ordem={o}").json["visitas"]]
+    assert ordem("data") == [t1, t3, t2]
+    assert ordem("data_desc") == [t2, t3, t1]
+    assert ordem("cliente") == [t3, t2, t1]           # Alfa (dia 15, 20), Zeta
+    assert ordem("responsavel") == [t2, t1, t3]       # Bruno, Carla, sem responsável por último
+    assert ordem("invalida") == [t1, t3, t2]          # chave desconhecida: por data

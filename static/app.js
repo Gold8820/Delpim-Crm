@@ -770,7 +770,7 @@ function wireDelete() {
    Navegação entre telas
    ======================================================================== */
 const VIEWS = { inicio: ["#view-home", "Início"], clientes: ["#view-clients", "Clientes"],
-  tarefas: ["#view-tasks", "Tarefas"], negocios: ["#view-deals", "Negócios"], calendario: ["#view-calendar", "Calendário"],
+  tarefas: ["#view-tasks", "Tarefas"], negocios: ["#view-deals", "Negócios"], calendario: ["#view-calendar", "Tarefas · Calendário"],
   relatorios: ["#view-reports", "Relatórios"], importacao: ["#view-import", "Importação"],
   configuracoes: ["#view-config", "Configurações"], cliente: ["#view-profile", "Cliente"] };
 
@@ -788,7 +788,7 @@ async function showView(name, arg = null, params = {}) {
   document.dispatchEvent(new Event("tela-trocada"));
   const settings = name === "configuracoes";
   for (const [k, [sel]] of Object.entries(VIEWS)) $(sel).hidden = k !== name;
-  const menu = name === "cliente" ? "clientes" : name;
+  const menu = name === "cliente" ? "clientes" : name === "calendario" ? "tarefas" : name;   // Calendário é uma visualização de Tarefas
   $$(".nav-item").forEach((a) => {
     const on = a.dataset.view === menu;
     a.classList.toggle("active", on);

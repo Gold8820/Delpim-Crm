@@ -281,7 +281,8 @@ def curvas_atuais(db, cliente_ids=None) -> dict[int, str]:
 
 _SELECT = ("SELECT v.*, c.codigo, coalesce(c.nome_fantasia, c.razao_social) AS cliente_nome, c.regiao1, "
            "c.ultima_visita_realizada, c.endereco, c.numero, c.bairro, c.cidade, c.estado, c.cep, c.latitude, "
-           "c.longitude FROM visitas v JOIN clientes c ON c.id = v.cliente_id ")
+           "c.longitude, ng.titulo AS negocio_titulo FROM visitas v JOIN clientes c ON c.id = v.cliente_id "
+           "LEFT JOIN negocios ng ON ng.id = v.negocio_id ")
 
 
 def _serialize(r, curvas: dict, ref: date, tipos: dict) -> dict:
@@ -289,6 +290,7 @@ def _serialize(r, curvas: dict, ref: date, tipos: dict) -> dict:
                            "realizada_em", "curva", "tipo", "competencia", "ajustada", "codigo", "cliente_nome",
                            "regiao1", "criado_em", "atualizado_em")}
     d["finalizada_em"], d["finalizada_por"] = r.get("finalizada_em"), r.get("finalizada_por")
+    d["negocio_id"], d["negocio_titulo"] = r.get("negocio_id"), r.get("negocio_titulo")
     d["status_rotulo"] = STATUS.get(r["status"], r["status"])
     d["origem_rotulo"] = ORIGENS.get(r["origem"], r["origem"])
     d["tipo_rotulo"] = tipos.get(r["tipo"], {}).get("rotulo", r["tipo"])
@@ -337,7 +339,7 @@ def sem_acento_sql(expr: str) -> str:
 
 
 def _filtro_lista(de=None, ate=None, status="", vendedor="", cliente_id=None, tipo="", q="", etapa="",
-                  db=None) -> tuple[str, list]:
+                  db=None, negocio_id=None) -> tuple[str, list]:
     """Condições da lista de tarefas (alias v = visitas, c = clientes). `etapa`: a coluna/etapa da tarefa (Pendente,
     Em andamento, Realizada...), pela mesma regra do quadro; `q`: cliente (código, nome, CNPJ), responsável ou
     observações — cada palavra precisa aparecer em algum deles."""
@@ -356,6 +358,8 @@ def _filtro_lista(de=None, ate=None, status="", vendedor="", cliente_id=None, ti
         where.append("lower(coalesce(v.vendedor, '')) = lower(%s)"); params.append(str(vendedor)[:MAX_VENDEDOR])
     if cliente_id:
         where.append("v.cliente_id = %s"); params.append(int(cliente_id))
+    if negocio_id:
+        where.append("v.negocio_id = %s"); params.append(int(negocio_id))
     if etapa and db is not None:
         from . import quadro
         cfg = quadro.load(db)
@@ -374,16 +378,28 @@ def _filtro_lista(de=None, ate=None, status="", vendedor="", cliente_id=None, ti
     return " AND ".join(where), params
 
 
+# Ordenação da lista de tarefas (a chave vem da tela; qualquer outra vale "data"). O id no fim deixa a ordem estável
+# entre as páginas.
+ORDENS = {
+    "data": "v.data, v.hora NULLS FIRST, v.id",
+    "data_desc": "v.data DESC, v.hora DESC NULLS LAST, v.id DESC",
+    "cliente": "lower(coalesce(c.nome_fantasia, c.razao_social)), v.data, v.id",
+    "responsavel": "lower(v.vendedor) NULLS LAST, v.data, v.id",
+    "tipo": "v.tipo, v.data, v.id",
+}
+
+
 def listar(db, de=None, ate=None, status="", vendedor="", cliente_id=None, tipo="", limite=5000,
-           offset=0, q="", etapa="") -> list[dict]:
-    where, params = _filtro_lista(de, ate, status, vendedor, cliente_id, tipo, q, etapa, db)
-    rows = db.execute(_SELECT + "WHERE " + where + " ORDER BY v.data, v.hora NULLS FIRST, v.id LIMIT %s OFFSET %s",
-                      params + [limite, max(0, int(offset))]).fetchall()
+           offset=0, q="", etapa="", ordem="data", negocio_id=None) -> list[dict]:
+    where, params = _filtro_lista(de, ate, status, vendedor, cliente_id, tipo, q, etapa, db, negocio_id)
+    rows = db.execute(_SELECT + "WHERE " + where + " ORDER BY " + ORDENS.get(ordem, ORDENS["data"])
+                      + " LIMIT %s OFFSET %s", params + [limite, max(0, int(offset))]).fetchall()
     return _serializar(db, rows)
 
 
-def contar(db, de=None, ate=None, status="", vendedor="", cliente_id=None, tipo="", q="", etapa="") -> int:
-    where, params = _filtro_lista(de, ate, status, vendedor, cliente_id, tipo, q, etapa, db)
+def contar(db, de=None, ate=None, status="", vendedor="", cliente_id=None, tipo="", q="", etapa="",
+           negocio_id=None) -> int:
+    where, params = _filtro_lista(de, ate, status, vendedor, cliente_id, tipo, q, etapa, db, negocio_id)
     juntar = " JOIN clientes c ON c.id = v.cliente_id" if q and q.strip() else ""
     return db.execute("SELECT COUNT(*) FROM visitas v" + juntar + " WHERE " + where, params).fetchone()[0]
 
@@ -473,6 +489,24 @@ def _data_realizacao(valores: dict, dia_finalizacao: str) -> str:
     return valores.get("realizada_em") or dia_finalizacao
 
 
+def _negocio(db, valor, cliente_id: int, erros: dict) -> int | None:
+    """Negócio (oportunidade) a que a tarefa se refere: opcional; precisa existir e ser do MESMO cliente da tarefa.
+    Só faz o vínculo: a tarefa não muda a etapa do negócio e nenhum negócio é criado a partir de uma tarefa."""
+    if valor in (None, "", 0, "0"):
+        return None
+    try:
+        nid = int(valor)
+    except (TypeError, ValueError):
+        erros["negocio_id"] = "Negócio inválido."
+        return None
+    r = db.execute("SELECT cliente_id FROM negocios WHERE id = %s", (nid,)).fetchone()
+    if r is None:
+        erros["negocio_id"] = "Este negócio não existe mais."
+    elif r[0] != cliente_id:
+        erros["negocio_id"] = "O negócio escolhido é de outro cliente."
+    return nid
+
+
 def _atualizar_ultima(db, cliente_id: int) -> None:
     db.execute("UPDATE clientes SET ultima_visita_realizada = (SELECT MAX(realizada_em) FROM visitas "
                "WHERE cliente_id = %s AND status = 'realizada' AND tipo = %s) WHERE id = %s",
@@ -490,6 +524,7 @@ def criar(db, body: dict, usuario: str | None = None) -> int:
     cliente = db.execute("SELECT id FROM clientes WHERE id = %s", (cliente_id,)).fetchone() if cliente_id else None
     if cliente is None:
         erros["cliente_id"] = "Selecione um cliente cadastrado."
+    negocio_id = _negocio(db, body.get("negocio_id"), cliente_id, erros) if cliente is not None else None
     if v.get("status") == "realizada" and v.get("data") and v["data"] > hoje().isoformat():
         erros["status"] = "Uma tarefa com data futura não pode estar realizada."
     if erros:
@@ -503,10 +538,10 @@ def criar(db, body: dict, usuario: str | None = None) -> int:
     stamp = now()
     novo = db.execute(
         "INSERT INTO visitas (cliente_id, data, hora, vendedor, observacoes, status, origem, tipo, realizada_em, "
-        "finalizada_em, finalizada_por, criado_em, atualizado_em) "
-        "VALUES (%s, %s, %s, %s, %s, %s, 'manual', %s, %s, %s, %s, %s, %s) RETURNING id",
+        "finalizada_em, finalizada_por, negocio_id, criado_em, atualizado_em) "
+        "VALUES (%s, %s, %s, %s, %s, %s, 'manual', %s, %s, %s, %s, %s, %s, %s) RETURNING id",
         (cliente_id, v["data"], v["hora"], v["vendedor"], v["observacoes"], v["status"], v["tipo"], realizada_em,
-         finalizada_em, finalizada_por, stamp, stamp)).fetchone()[0]
+         finalizada_em, finalizada_por, negocio_id, stamp, stamp)).fetchone()[0]
     if realizada_em and v["tipo"] == TIPO_VISITA:
         _atualizar_ultima(db, cliente_id)
     return novo
@@ -524,6 +559,9 @@ def atualizar(db, visita_id: int, body: dict, reabrir: bool = False, atual=None,
     if "cliente_id" in body and body["cliente_id"] not in (None, "") and int(body["cliente_id"]) != atual["cliente_id"]:
         raise VisitaErro("O cliente de uma tarefa não pode ser trocado. Cancele esta e agende outra.")
     v, erros = _limpar(body, parcial=True)
+    # vínculo com o negócio: pode mudar em qualquer tarefa (inclusive realizada), não mexe no histórico da visita
+    negocio_id = (_negocio(db, body.get("negocio_id"), atual["cliente_id"], erros) if "negocio_id" in body
+                  else atual.get("negocio_id"))
     reaberta = reabrir and atual["status"] == "realizada" and v.get("status", "realizada") != "realizada"
     if atual["status"] == "realizada":
         # tarefa concluída: o histórico é preservado; só as observações (ou, pelo quadro, a etapa) mudam
@@ -543,13 +581,15 @@ def atualizar(db, visita_id: int, body: dict, reabrir: bool = False, atual=None,
     else:
         realizada_em, finalizada_em, finalizada_por = (atual["realizada_em"], atual.get("finalizada_em"),
                                                        atual.get("finalizada_por"))
-    ajustada = bool(atual["ajustada"]) or (atual["origem"] == "automatica"
-                                           and any(novo[k] != atual[k] for k in ("data", "hora", "vendedor", "tipo")))
+    # tarefa automática ligada a um negócio também passa a ser do usuário: o sistema não a remarca nem a retira
+    ajustada = bool(atual["ajustada"]) or (atual["origem"] == "automatica" and (
+        any(novo[k] != atual[k] for k in ("data", "hora", "vendedor", "tipo"))
+        or negocio_id != atual.get("negocio_id")))
     db.execute("UPDATE visitas SET data = %s, hora = %s, vendedor = %s, observacoes = %s, status = %s, tipo = %s, "
-               "ajustada = %s, realizada_em = %s, finalizada_em = %s, finalizada_por = %s, atualizado_em = %s "
-               "WHERE id = %s",
+               "ajustada = %s, realizada_em = %s, finalizada_em = %s, finalizada_por = %s, negocio_id = %s, "
+               "atualizado_em = %s WHERE id = %s",
                (novo["data"], novo["hora"], novo["vendedor"], novo["observacoes"], novo["status"], novo["tipo"],
-                ajustada, realizada_em, finalizada_em, finalizada_por, now(), visita_id))
+                ajustada, realizada_em, finalizada_em, finalizada_por, negocio_id, now(), visita_id))
     if (concluiu or reaberta) and novo["tipo"] == TIPO_VISITA:
         _atualizar_ultima(db, atual["cliente_id"])
 

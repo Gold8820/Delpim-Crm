@@ -904,7 +904,8 @@ def visitas_list():
     db = get_db()
     filtros = {"de": a.get("de"), "ate": a.get("ate"), "status": a.get("status", ""), "vendedor": a.get("vendedor", ""),
                "cliente_id": a.get("cliente_id", type=int), "tipo": a.get("tipo", ""),
-               "q": a.get("q", ""), "etapa": a.get("etapa", "")}
+               "q": a.get("q", ""), "etapa": a.get("etapa", ""), "negocio_id": a.get("negocio_id", type=int)}
+    ordem = a.get("ordem", "data")
     corpo = {"hoje": visitas.hoje().isoformat(), "status": visitas.STATUS}
     pagina = a.get("pagina", type=int)
     if pagina:
@@ -912,10 +913,11 @@ def visitas_list():
         corpo["etapas"] = [{k: c[k] for k in ("id", "nome", "tipo", "cor")} for c in quadro.load(db)["colunas"]]
         por_pagina = max(10, min(a.get("por_pagina", 30, type=int), 200))
         pagina = max(1, pagina)
-        corpo.update(visitas=visitas.listar(db, **filtros, limite=por_pagina, offset=(pagina - 1) * por_pagina),
+        corpo.update(visitas=visitas.listar(db, **filtros, limite=por_pagina, offset=(pagina - 1) * por_pagina,
+                                             ordem=ordem),
                      total=visitas.contar(db, **filtros), pagina=pagina, por_pagina=por_pagina)
     else:
-        corpo["visitas"] = visitas.listar(db, **filtros)
+        corpo["visitas"] = visitas.listar(db, **filtros, ordem=ordem)
     return jsonify(corpo)
 
 
@@ -1011,10 +1013,13 @@ def visitas_quadro():
 
 @bp.get("/api/negocios")
 def negocios_quadro():
-    """Funil: etapas com os negócios de cada uma e os indicadores, com os filtros (responsável, pesquisa, cliente)."""
+    """Funil: etapas com os negócios de cada uma e os indicadores, com os filtros (responsável, pesquisa, cliente,
+    período da previsão de fechamento, vencidos e etapa)."""
     a = request.args
     return jsonify(negocios.quadro_negocios(get_db(), vendedor=a.get("vendedor", ""), q=a.get("q", ""),
-                                            cliente_id=a.get("cliente_id", type=int)))
+                                            cliente_id=a.get("cliente_id", type=int), de=a.get("de"),
+                                            ate=a.get("ate"), etapa=a.get("etapa", ""),
+                                            vencidos=a.get("vencidos") == "1"))
 
 
 @bp.get("/api/negocios/<int:negocio_id>")
@@ -1023,7 +1028,10 @@ def negocios_get(negocio_id: int):
     d = negocios.obter(db, negocio_id)
     if d is None:
         return error("Negócio não encontrado.", 404)
-    return jsonify({"negocio": d, "historico": negocios.historico(db, negocio_id)})
+    # tarefas ligadas a esta oportunidade (as mesmas da tela Tarefas): as próximas primeiro, até 100
+    return jsonify({"negocio": d, "historico": negocios.historico(db, negocio_id),
+                    "tarefas": visitas.listar(db, negocio_id=negocio_id, limite=100),
+                    "tarefas_total": visitas.contar(db, negocio_id=negocio_id)})
 
 
 def _negocio_gravar(fn):
@@ -1056,12 +1064,13 @@ def negocios_update(negocio_id: int):
 
 @bp.post("/api/negocios/<int:negocio_id>/mover")
 def negocios_mover(negocio_id: int):
-    """Quadro: muda só a etapa. Em caso de erro nada é gravado (a tela devolve o cartão para a etapa de antes)."""
+    """Quadro: muda a etapa e/ou a posição (`antes_de`: id do cartão que fica logo abaixo; sem ele, fim da etapa).
+    Em caso de erro nada é gravado (a tela devolve o cartão para onde estava)."""
     body = request.get_json(silent=True)
     if not isinstance(body, dict) or not body.get("etapa"):
         return error("Informe a etapa de destino.")
-    return _negocio_gravar(lambda db: jsonify({"negocio": negocios.atualizar(db, negocio_id, {"etapa": str(body["etapa"])},
-                                                                          _usuario())}))
+    return _negocio_gravar(lambda db: jsonify({"negocio": negocios.mover(db, negocio_id, str(body["etapa"]),
+                                                                       body.get("antes_de"), _usuario())}))
 
 
 @bp.delete("/api/negocios/<int:negocio_id>")

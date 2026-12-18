@@ -28,7 +28,7 @@
     vendedor: "", status: "", tipo: "", alertaAberto: null, urlAtual: "",
   };
   // tela Tarefas (aba própria): filtros e página atual
-  const tk = { periodo: "todas", de: "", ate: "", pagina: 1, vendedor: "", tipo: "", etapa: "", q: "",
+  const tk = { periodo: "todas", de: "", ate: "", pagina: 1, vendedor: "", tipo: "", etapa: "", q: "", ordem: "data",
     etapas: [], lista: [], total: 0, urlAtual: "", hoje: null };
   const POR_PAGINA = 30;
   const ICO_NAV = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8-8-2z"/></svg>';
@@ -47,6 +47,11 @@
 
   function intervaloVisivel() {
     if (cal.vista === "dia") return [cal.dia, cal.dia];
+    if (cal.vista === "semana") {                         // domingo a sábado da semana do dia escolhido
+      const ini = deIso(cal.dia); ini.setDate(ini.getDate() - ini.getDay());
+      const fim = new Date(ini); fim.setDate(ini.getDate() + 6);
+      return [iso(ini), iso(fim)];
+    }
     const ini = new Date(cal.ref.getFullYear(), cal.ref.getMonth(), 1);
     const fim = new Date(cal.ref.getFullYear(), cal.ref.getMonth() + 1, 0);
     ini.setDate(ini.getDate() - ini.getDay());            // começa no domingo
@@ -104,6 +109,7 @@
           </div>
           <div class="tabs cal-vistas" role="tablist">
             <button type="button" class="tab" data-vista="mes" role="tab">Mês</button>
+            <button type="button" class="tab" data-vista="semana" role="tab">Semana</button>
             <button type="button" class="tab" data-vista="dia" role="tab">Dia</button>
           </div>
           <div class="cal-filtros">
@@ -132,6 +138,13 @@
 
   function titulo() {
     if (cal.vista === "dia") return diaLongo(cal.dia);
+    if (cal.vista === "semana") {
+      const [de, ate] = intervaloVisivel();
+      const a = deIso(de), b = deIso(ate);
+      return a.getMonth() === b.getMonth()
+        ? `${a.getDate()} a ${b.getDate()} de ${MESES[b.getMonth()]} de ${b.getFullYear()}`
+        : `${a.getDate()} de ${MESES_ABREV[a.getMonth()]} a ${b.getDate()} de ${MESES_ABREV[b.getMonth()]} de ${b.getFullYear()}`;
+    }
     return nomeMes();
   }
 
@@ -141,7 +154,7 @@
     const b = e.target.closest("[data-cal]");
     if (!b) return;
     const acao = b.dataset.cal;
-    if (acao === "nova") { abrirVisita({ data: cal.vista === "dia" ? cal.dia : (cal.hoje || iso(new Date())) }); return; }
+    if (acao === "nova") { abrirVisita({ data: cal.vista !== "mes" ? cal.dia : (cal.hoje || iso(new Date())) }); return; }
     if (acao === "sincronizar") {
       b.disabled = true;
       try { const d = await api("/api/visitas/sincronizar", { method: "POST", json: {} }); toast(d.mensagem); await recarregar(); }
@@ -153,8 +166,8 @@
     if (acao === "hoje") {
       const h = cal.hoje ? deIso(cal.hoje) : new Date();
       cal.ref = new Date(h.getFullYear(), h.getMonth(), 1); cal.dia = iso(h);
-    } else if (cal.vista === "dia") {
-      const d = deIso(cal.dia); d.setDate(d.getDate() + passo); cal.dia = iso(d);
+    } else if (cal.vista === "dia" || cal.vista === "semana") {
+      const d = deIso(cal.dia); d.setDate(d.getDate() + passo * (cal.vista === "semana" ? 7 : 1)); cal.dia = iso(d);
       cal.ref = new Date(d.getFullYear(), d.getMonth(), 1);
     } else {
       cal.ref = new Date(cal.ref.getFullYear(), cal.ref.getMonth() + passo, 1);
@@ -167,7 +180,7 @@
     if (!$("#cal-corpo")) return;
     $("#cal-titulo").textContent = titulo();
     $$(".cal-vistas .tab[data-vista]").forEach((t) => { const on = t.dataset.vista === cal.vista; t.classList.toggle("active", on); t.setAttribute("aria-selected", on); });
-    $("#cal-corpo").innerHTML = cal.vista === "dia" ? htmlDia() : htmlMes();
+    $("#cal-corpo").innerHTML = cal.vista === "dia" ? htmlDia() : cal.vista === "semana" ? htmlSemana() : htmlMes();
     if (painel.v) {                 // painel aberto: segue o chip redesenhado da mesma tarefa
       const a = $(`#cal-corpo [data-visita="${painel.v.id}"]`);
       if (a) { painel.ancora = a; posicionarPainel(); } else if (!painel.finalizou) fecharPainel();
@@ -221,6 +234,27 @@
         <span class="cal-chip st-agendada">Agendada</span> <span class="cal-chip st-atrasada">Atrasada</span>
         <span class="cal-chip st-realizada">Realizada</span> <span class="cal-chip st-cancelada">Cancelada</span>
         <span class="cal-chip st-nao_realizada">Não realizada</span> · Clique no dia para ver e adicionar tarefas.</p>`;
+  }
+
+  /* Semana: sete colunas (domingo a sábado) com TODAS as tarefas de cada dia, por horário. Clique no dia abre a
+     visão do dia; "+" adiciona uma tarefa naquela data. No celular os dias ficam um embaixo do outro. */
+  function htmlSemana() {
+    const [de] = intervaloVisivel();
+    const ini = deIso(de);
+    const mapa = porDia();
+    let dias = "";
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(ini); d.setDate(ini.getDate() + i);
+      const s = iso(d);
+      const itens = (mapa[s] || []).sort(ordemDia);
+      dias += `<section class="cal-sem-dia${s === cal.hoje ? " hoje" : ""}" aria-label="${esc(diaLongo(s))}: ${itens.length} tarefa(s)">
+        <header class="cal-sem-cab"><button type="button" class="link" data-ver-dia="${s}" title="Ver o dia">${DIAS[d.getDay()]} <b>${d.getDate()}</b></button>
+          <span class="muted">${itens.length || ""}</span>
+          <button type="button" class="cal-add" data-add="${s}" aria-label="Adicionar tarefa em ${esc(dataBR(s))}" title="Adicionar tarefa">+</button></header>
+        <div class="cal-sem-lista">${itens.map(chip).join("") || `<span class="muted cal-sem-vazio">—</span>`}</div>
+      </section>`;
+    }
+    return `<div class="cal-semana-grade">${dias}</div>`;
   }
 
   function linhaVisita(v, comData) {
@@ -312,6 +346,7 @@
         <div class="tarefa-meta"><span title="Prazo">${ICO.cal} ${esc(dataBR(v.data))}${v.hora ? ` ${esc(v.hora)}` : ""}</span>
           <span title="Responsável">${ICO.user} ${esc(v.vendedor || "sem responsável")}</span>
           ${v.realizada_em ? `<span>${ICO.check} realizada em ${esc(dataBR(v.realizada_em))}</span>` : ""}</div>
+        ${v.negocio_id ? `<div class="tarefa-negocio"><span class="muted">Negócio:</span> <button type="button" class="link" data-abrir-negocio="${v.negocio_id}">${esc(v.negocio_titulo || "oportunidade")}</button></div>` : ""}
         ${v.observacoes ? `<p class="tarefa-obs">${esc(v.observacoes)}</p>` : ""}
       </div>
       <div class="tarefa-acoes">
@@ -325,6 +360,8 @@
      Agenda de trabalho em lista: etapas (Pendente, Em andamento, Em tratamento, Realizada, Não realizada, Cancelada —
      personalizáveis), pesquisa, filtros por responsável, tipo e período. A mesma tarefa aparece no Calendário
      (mesmos registros, mesma API). O funil comercial com cartões arrastáveis fica em Negócios. */
+  const ORDENS = [["data", "Data (mais antigas primeiro)"], ["data_desc", "Data (mais recentes primeiro)"],
+    ["cliente", "Cliente (A–Z)"], ["responsavel", "Responsável (A–Z)"], ["tipo", "Tipo de atividade"]];
   const PERIODOS = [["todas", "Qualquer data"], ["hoje", "Hoje"], ["7", "Próximos 7 dias"], ["30", "Próximos 30 dias"],
     ["mes", "Este mês"], ["atrasadas", "Atrasadas"], ["personalizado", "Personalizado"]];
   const FRESCO_TAREFAS = 60000;   // dados das tarefas valem 60 s; gravações feitas aqui já atualizam na hora
@@ -363,6 +400,7 @@
       if (de) qs.set("de", de);
       if (ate) qs.set("ate", ate);
     }
+    if (tk.ordem !== "data") qs.set("ordem", tk.ordem);
     qs.set("pagina", tk.pagina); qs.set("por_pagina", POR_PAGINA);
     return `/api/visitas?${qs}`;
   }
@@ -410,6 +448,8 @@
         ${PERIODOS.map(([k, r]) => `<option value="${k}"${f.periodo === k ? " selected" : ""}>${r}</option>`).join("")}</select></label>
       ${f.periodo === "personalizado" ? `<label class="filter filter-inline"><span>De</span><input type="date" id="tk-de" value="${esc(f.de)}"></label>
         <label class="filter filter-inline"><span>Até</span><input type="date" id="tk-ate" value="${esc(f.ate)}"></label>` : ""}
+      <label class="filter filter-inline"><span>Ordenar</span><select id="tk-ordem">
+        ${ORDENS.map(([k, r]) => `<option value="${k}"${f.ordem === k ? " selected" : ""}>${r}</option>`).join("")}</select></label>
       </div>
       <button type="button" class="btn btn-sm tk-colunas" data-et-tarefas title="Adicionar, renomear, ordenar ou excluir etapas das tarefas">Etapas</button>`;
     if (foco) { const b = $("#tk-busca"); b.focus(); b.setSelectionRange(b.value.length, b.value.length); }
@@ -479,6 +519,7 @@
     else if (id === "tk-ate") f.ate = e.target.value;
     else if (id === "tk-vendedor") f.vendedor = e.target.value;
     else if (id === "tk-tipo") f.tipo = e.target.value;
+    else if (id === "tk-ordem") f.ordem = e.target.value;
     else return;
     f.pagina = 1;
     carregarTarefas();
@@ -526,6 +567,8 @@
 
   function onTarefas(e) {
     if (e.target.closest("[data-tk-tentar]")) { carregarTarefas(); return; }
+    const ng = e.target.closest("[data-abrir-negocio]");
+    if (ng) { window.negocios.editar(+ng.dataset.abrirNegocio); return; }
     const et = e.target.closest("[data-tk-etapa]");
     if (et) { tk.etapa = et.dataset.tkEtapa; tk.pagina = 1; renderEtapasTarefas(); carregarTarefas(); return; }
     if (e.target.closest("[data-et-tarefas]")) {
@@ -744,10 +787,10 @@
     if (el) el.textContent = msg || "";
   }
 
-  function abrirVisita({ cliente = null, data = null, aoSalvar = null, tipo = "presencial" } = {}) {
+  function abrirVisita({ cliente = null, data = null, aoSalvar = null, tipo = "presencial", negocio = null } = {}) {
     form.id = null; form.cliente = cliente; form.visita = null; form.aoSalvar = aoSalvar;
     preencherForm({ data: data || cal.hoje || iso(new Date()), hora: "", vendedor: cliente ? cliente.vendedor || "" : "",
-      observacoes: "", status: "agendada", tipo });
+      observacoes: "", status: "agendada", tipo, negocio_id: negocio ? negocio.id : null, negocio_titulo: negocio ? negocio.titulo : null });
   }
 
   async function editarVisita(id, aoSalvar = null, conhecida = null) {
@@ -785,6 +828,7 @@
     preencherEtapas(v);
     carregarHistorico(form.id);
     $("#vis-obs").value = v.observacoes || "";
+    preencherNegocios(v.negocio_id || null, v.negocio_titulo);
     $("#vis-realizada-em").value = "";
     $("#vis-vendedores").innerHTML = vendedores().map((x) => `<option value="${esc(x)}">`).join("");
     for (const id of ["vis-tipo", "vis-data", "vis-hora", "vis-vendedor", "vis-status"]) $(`#${id}`).disabled = realizada;
@@ -821,6 +865,32 @@
     if (!v || !v.endereco || tipo !== "presencial") { box.innerHTML = ""; return; }
     box.innerHTML = `<div class="vis-endereco"><span>${esc(v.endereco.texto || "Sem endereço no cadastro")}</span>
       ${wazeBotao({ ...v, tipo: "presencial" })}</div>`;
+  }
+
+  /* Oportunidade (Negócios) da tarefa: só as do MESMO cliente (o servidor confere). Lista buscada ao abrir o diálogo
+     ou ao escolher o cliente; a tarefa só guarda o vínculo, a etapa do negócio não muda. */
+  async function preencherNegocios(atual, tituloAtual) {
+    const sel = $("#vis-negocio");
+    erroCampo("negocio_id", "");
+    const opcao = (id, t) => `<option value="${id}"${id === atual ? " selected" : ""}>${esc(t)}</option>`;
+    sel.innerHTML = `<option value="">Nenhuma</option>${atual ? opcao(atual, tituloAtual || "Oportunidade ligada") : ""}`;
+    sel.value = atual ? String(atual) : "";
+    const cid = form.cliente && form.cliente.id;
+    sel.disabled = !cid;
+    if (!cid) return;
+    const sessao = form.sessao;
+    try {
+      const d = await api(`/api/negocios?cliente_id=${cid}`, { cache: 30000 });
+      if (form.sessao !== sessao || !form.cliente || form.cliente.id !== cid) return;
+      const lista = d.colunas.flatMap((c) => c.negocios.map((x) => ({ ...x, col: c.nome })));
+      if (atual && !lista.some((x) => x.id === atual)) lista.unshift({ id: atual, titulo: tituloAtual || "Oportunidade ligada", col: "" });
+      const escolhido = sel.value;
+      sel.innerHTML = `<option value="">Nenhuma</option>${lista.map((x) => `<option value="${x.id}">${esc(x.titulo)}${x.col ? ` · ${esc(x.col)}` : ""}</option>`).join("")}`;
+      sel.value = escolhido;
+      $("#vis-negocio-ajuda").textContent = lista.length
+        ? "Opcional: ligue a tarefa a uma oportunidade deste cliente. A etapa do negócio não muda."
+        : "Este cliente não tem oportunidades em Negócios.";
+    } catch { /* sem a lista, o vínculo atual continua como está */ }
   }
 
   /* Etapa da tarefa = colunas do quadro (o status vem do tipo da coluna). Sem as colunas carregadas, usa os status. */
@@ -881,7 +951,8 @@
     e.preventDefault();
     if (!$("#dlg-visita").open) return;        // diálogo já fechado (salvamento em andamento): não envia de novo
     const corpo = { tipo: $("#vis-tipo").value, data: $("#vis-data").value, hora: $("#vis-hora").value,
-      vendedor: $("#vis-vendedor").value, status: statusEscolhido(), observacoes: $("#vis-obs").value };
+      vendedor: $("#vis-vendedor").value, status: statusEscolhido(), observacoes: $("#vis-obs").value,
+      negocio_id: $("#vis-negocio").value ? +$("#vis-negocio").value : null };
     const opt = $("#vis-status").selectedOptions[0];
     if (opt && opt.dataset.status && !(form.visita && form.visita.status === "realizada")) corpo.etapa = opt.value;
     if ($("#vis-realizada-em").value && !$("#vis-realizada-box").hidden) corpo.realizada_em = $("#vis-realizada-em").value;
@@ -952,6 +1023,7 @@
       erroCampo("cliente_id", "");
       $("#vis-busca-box").hidden = true;
       renderClienteEscolhido();
+      preencherNegocios(null);
       $("#vis-data").focus();
     });
     dlg.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => dlg.close()));

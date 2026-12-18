@@ -783,7 +783,7 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .ng-kpis .kpi { cursor: default; }
 .ng-kpis .kpi:hover { box-shadow: none; }
 .kpi-sub { font-size: 12px; font-variant-numeric: tabular-nums; }
-.ng-kanban { grid-auto-columns: minmax(200px, 1fr); }
+.ng-kanban { grid-auto-columns: minmax(150px, 1fr); }   /* 6 etapas cabem a partir de ~1000 px; mais etapas rolam dentro do quadro */
 .ng-col-valor { padding: 6px 12px 0; font-size: 12px; font-variant-numeric: tabular-nums; }
 .ng-titulo { font-weight: 650; overflow-wrap: anywhere; }
 .ng-empresa { font-weight: 500; font-size: 12.5px; }
@@ -811,3 +811,30 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 }
 .tarefa-acoes { flex-wrap: wrap; align-items: center; }
 .tarefa-acoes > * { min-width: 0; }
+
+/* ---- Rodada 34: semana no calendário, ordem dos cartões em Negócios, tarefas ligadas a oportunidades ---- */
+.cal-semana-grade { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--border); border-left: 1px solid var(--border); }
+.cal-sem-dia { min-height: 220px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 4px 5px 8px; min-width: 0; }
+.cal-sem-dia.hoje { background: var(--primary-soft); }
+.cal-sem-cab { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 13px; }
+.cal-sem-cab .link { padding: 0; }
+.cal-sem-cab .cal-add { margin-left: auto; }
+.cal-sem-lista { display: grid; gap: 3px; }
+.cal-sem-vazio { font-size: 12px; }
+@media (max-width: 760px) {
+  .cal-semana-grade { grid-template-columns: 1fr; }
+  .cal-sem-dia { min-height: 0; }
+  .cal-semana-grade .cal-chip { font-size: 13px; height: auto; padding: 4px 6px; border-left-width: 3px; }
+  .cal-semana-grade .cal-chip b { display: inline; }
+}
+.tarefa-negocio { font-size: 13px; margin-top: 2px; }
+.tarefa-negocio .link { padding: 0; font-weight: 600; }
+.ng-etapa-atual { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
+.ng-card.ng-marca { box-shadow: 0 -3px 0 0 var(--primary); }
+.kb-lista.ng-marca-fim::after { content: ""; display: block; height: 3px; border-radius: 2px; background: var(--primary); margin-top: 4px; }
+.ng-tarefas-cab { display: flex; align-items: center; gap: 8px; justify-content: space-between; margin-top: 8px; }
+.ng-tarefas { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.ng-tarefas li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 13px; padding: 5px 0; border-bottom: 1px solid var(--border); }
+.ng-tarefas .link { padding: 0; font-weight: 600; }
+.ng-abrir-cliente { margin-left: 6px; }
+.cal-sem-dia .cal-add { opacity: 1; }

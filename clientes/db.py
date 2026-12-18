@@ -259,6 +259,7 @@ SCHEMA = [
         previsao_fechamento TEXT,
         observacoes TEXT,
         fechado_em TEXT,
+        ordem DOUBLE PRECISION NOT NULL DEFAULT 0,   -- posição do cartão dentro da etapa (menor = mais acima)
         criado_por TEXT,
         criado_em TEXT NOT NULL,
         atualizado_em TEXT NOT NULL
@@ -342,7 +343,10 @@ _ADDITIONS = {
                  "ultima_visita_realizada": "TEXT"},
     "contratos": {"observacoes": "TEXT", "dados_extras": "JSONB NOT NULL DEFAULT '{}'::jsonb"},
     # quadro (Kanban): coluna da tarefa (vazia = coluna de entrada do status)
-    "visitas": {"etapa": "TEXT", "finalizada_em": "TEXT", "finalizada_por": "TEXT"},
+    "visitas": {"etapa": "TEXT", "finalizada_em": "TEXT", "finalizada_por": "TEXT",
+                # oportunidade (Negócios) a que a tarefa se refere; excluir o negócio só desfaz o vínculo
+                "negocio_id": "BIGINT REFERENCES negocios (id) ON DELETE SET NULL"},
+    "negocios": {"ordem": "DOUBLE PRECISION NOT NULL DEFAULT 0"},
 }
 
 
@@ -541,6 +545,13 @@ def connect_hyperdrive(binding):
                           password=binding.password, database=binding.database, ssl=False)
 
 
+# Índices sobre colunas que podem ter chegado pelo _migrate (bancos já existentes).
+_DEPOIS_DAS_COLUNAS = [
+    # tarefas de um negócio (diálogo do negócio) e o ON DELETE SET NULL ao excluir um negócio
+    "CREATE INDEX IF NOT EXISTS idx_visitas_negocio ON visitas (negocio_id) WHERE negocio_id IS NOT NULL",
+]
+
+
 def _migrate(conn) -> None:
     """Acrescenta colunas que faltam, sem apagar nada."""
     for table, additions in _ADDITIONS.items():
@@ -584,6 +595,8 @@ def init_db(url: str, schema: str | None = None) -> None:
         for statement in SCHEMA:
             conn.execute(statement)
         _migrate(conn)
+        for statement in _DEPOIS_DAS_COLUNAS:
+            conn.execute(statement)
         _seed_curvas(conn)
         conn.commit()
         _ensure_unaccent(conn)

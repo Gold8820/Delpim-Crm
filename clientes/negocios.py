@@ -135,7 +135,7 @@ _SELECT = ("SELECT n.*, c.codigo, coalesce(c.nome_fantasia, c.razao_social) AS c
 def _serializar(cfg: dict, r, hoje: str) -> dict:
     d = {k: r[k] for k in ("id", "titulo", "cliente_id", "codigo", "cliente_nome", "empresa", "contato",
                            "valor_centavos", "vendedor", "previsao_fechamento", "observacoes", "fechado_em",
-                           "criado_em", "criado_por", "atualizado_em")}
+                           "criado_em", "criado_por", "atualizado_em", "ordem")}
     e = etapa_efetiva(cfg, r["etapa"])
     d.update(etapa=e["id"], etapa_nome=e["nome"], etapa_cor=e["cor"], etapa_tipo=e["tipo"])
     d["nome_empresa"] = r["cliente_nome"] or r["empresa"] or ""
@@ -152,8 +152,27 @@ def obter(db, negocio_id: int) -> dict | None:
     return _serializar(load(db), r, visitas.hoje().isoformat()) if r else None
 
 
-def _filtro(vendedor="", q="", cliente_id=None) -> tuple[str, list]:
+def _data_iso(valor) -> str | None:
+    try:
+        return date.fromisoformat(str(valor)[:10]).isoformat() if valor else None
+    except ValueError:
+        return None
+
+
+def _filtro(vendedor="", q="", cliente_id=None, de=None, ate=None, etapa="", vencidos=False,
+            cfg=None) -> tuple[str, list]:
+    """Filtros do funil. Período (`de`/`ate`) é sobre a PREVISÃO de fechamento; `vencidos`: em aberto com a previsão
+    já passada; `etapa`: só os negócios daquela etapa (as outras colunas continuam na tela, vazias)."""
     where, params = ["1=1"], []
+    if _data_iso(de):
+        where.append("n.previsao_fechamento >= %s"); params.append(_data_iso(de))
+    if _data_iso(ate):
+        where.append("n.previsao_fechamento <= %s"); params.append(_data_iso(ate))
+    if etapa:
+        where.append("n.etapa = %s"); params.append(str(etapa)[:60])
+    if vencidos and cfg:
+        abertas = [c["id"] for c in cfg["colunas"] if c["tipo"] == "aberta"]
+        where.append("n.etapa = ANY(%s) AND n.previsao_fechamento < %s"); params += [abertas, visitas.hoje().isoformat()]
     if vendedor:
         where.append("lower(coalesce(n.vendedor, '')) = lower(%s)"); params.append(str(vendedor)[:LIMITES["vendedor"]])
     if cliente_id:
@@ -167,13 +186,14 @@ def _filtro(vendedor="", q="", cliente_id=None) -> tuple[str, list]:
     return " AND ".join(where), params
 
 
-def quadro_negocios(db, vendedor="", q="", cliente_id=None) -> dict:
+def quadro_negocios(db, vendedor="", q="", cliente_id=None, de=None, ate=None, etapa="", vencidos=False) -> dict:
     """Etapas com os negócios de cada uma e os indicadores (quantidade, valor em negociação, ganhos e perdidos),
-    tudo com os mesmos filtros. Uma consulta para os negócios e uma para os totais."""
+    tudo com os mesmos filtros. Uma consulta para os negócios e uma para os totais. Dentro da etapa, os cartões
+    seguem a ordem em que o usuário os deixou (`ordem`)."""
     cfg = load(db)
     hoje = visitas.hoje().isoformat()
-    where, params = _filtro(vendedor, q, cliente_id)
-    rows = db.execute(_SELECT + "WHERE " + where + " ORDER BY n.previsao_fechamento NULLS LAST, n.id DESC LIMIT %s",
+    where, params = _filtro(vendedor, q, cliente_id, de, ate, etapa, vencidos, cfg)
+    rows = db.execute(_SELECT + "WHERE " + where + " ORDER BY n.ordem, n.id DESC LIMIT %s",
                       params + [LIMITE_QUADRO]).fetchall()
     tot = db.execute("SELECT n.etapa, COUNT(*) AS n, COALESCE(SUM(n.valor_centavos), 0)::bigint AS valor FROM negocios n "
                      "LEFT JOIN clientes c ON c.id = n.cliente_id WHERE " + where + " GROUP BY n.etapa",
@@ -294,6 +314,10 @@ def _registrar(db, cfg, negocio_id, etapa_antes, etapa_depois, usuario, stamp):
                 etapa_efetiva(cfg, etapa_depois)["nome"], usuario, stamp))
 
 
+# negócio que chega a uma etapa (cadastro ou troca de etapa pelo diálogo) entra no topo dela
+_TOPO = "(SELECT COALESCE(MIN(ordem), 0) - 1 FROM negocios WHERE etapa = %s)"
+
+
 def criar(db, body, usuario=None) -> int:
     cfg = load(db)
     v = _validar(db, cfg, body, None)
@@ -301,10 +325,11 @@ def criar(db, body, usuario=None) -> int:
     v["fechado_em"] = _fechamento(cfg, None, v["etapa"], None, stamp)
     novo = db.execute(
         "INSERT INTO negocios (titulo, cliente_id, empresa, contato, valor_centavos, vendedor, etapa, "
-        "previsao_fechamento, observacoes, fechado_em, criado_por, criado_em, atualizado_em) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        "previsao_fechamento, observacoes, fechado_em, ordem, criado_por, criado_em, atualizado_em) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, " + _TOPO + ", %s, %s, %s) RETURNING id",
         (v["titulo"], v["cliente_id"], v["empresa"], v["contato"], v["valor_centavos"], v["vendedor"], v["etapa"],
-         v["previsao_fechamento"], v["observacoes"], v["fechado_em"], usuario, stamp, stamp)).fetchone()[0]
+         v["previsao_fechamento"], v["observacoes"], v["fechado_em"], v["etapa"], usuario, stamp,
+         stamp)).fetchone()[0]
     _registrar(db, cfg, novo, None, v["etapa"], usuario, stamp)
     return novo
 
@@ -318,14 +343,36 @@ def atualizar(db, negocio_id: int, body, usuario=None) -> dict:
     v = _validar(db, cfg, body, atual)
     stamp = visitas.agora().isoformat(timespec="seconds")
     v["fechado_em"] = _fechamento(cfg, atual["etapa"], v["etapa"], atual["fechado_em"], stamp)
+    mudou = etapa_efetiva(cfg, atual["etapa"])["id"] != v["etapa"]
     db.execute(
         "UPDATE negocios SET titulo = %s, cliente_id = %s, empresa = %s, contato = %s, valor_centavos = %s, "
-        "vendedor = %s, etapa = %s, previsao_fechamento = %s, observacoes = %s, fechado_em = %s, atualizado_em = %s "
-        "WHERE id = %s",
+        "vendedor = %s, etapa = %s, previsao_fechamento = %s, observacoes = %s, fechado_em = %s, atualizado_em = %s, "
+        "ordem = " + (_TOPO if mudou else "ordem") + " WHERE id = %s",
         (v["titulo"], v["cliente_id"], v["empresa"], v["contato"], v["valor_centavos"], v["vendedor"], v["etapa"],
-         v["previsao_fechamento"], v["observacoes"], v["fechado_em"], stamp, negocio_id))
+         v["previsao_fechamento"], v["observacoes"], v["fechado_em"], stamp, *([v["etapa"]] if mudou else []),
+         negocio_id))
     _registrar(db, cfg, negocio_id, atual["etapa"], v["etapa"], usuario, stamp)
     return obter(db, negocio_id)
+
+
+def mover(db, negocio_id: int, etapa, antes_de=None, usuario=None) -> dict:
+    """Quadro: leva o cartão para `etapa`, logo acima do cartão `antes_de` (ou no fim da etapa, sem ele). Serve
+    também para reordenar dentro da mesma etapa. Mudança de etapa vai para o histórico; só reordenar, não.
+    A etapa inteira é renumerada (0, 1, 2...) numa consulta: a ordem nunca fica ambígua."""
+    d = atualizar(db, negocio_id, {"etapa": etapa}, usuario)
+    ids = [r[0] for r in db.execute("SELECT id FROM negocios WHERE etapa = %s AND id <> %s ORDER BY ordem, id DESC",
+                                    (d["etapa"], negocio_id)).fetchall()]
+    try:
+        alvo = int(antes_de) if antes_de not in (None, "") else None
+    except (TypeError, ValueError):
+        alvo = None
+    pos = ids.index(alvo) if alvo in ids else len(ids)
+    ids.insert(pos, negocio_id)
+    db.execute("UPDATE negocios n SET ordem = x.ordem FROM jsonb_to_recordset(%s::jsonb) AS x(id bigint, ordem float8) "
+               "WHERE n.id = x.id AND n.ordem IS DISTINCT FROM x.ordem",
+               (json.dumps([{"id": i, "ordem": k} for k, i in enumerate(ids)]),))
+    d["ordem"] = float(pos)
+    return d
 
 
 def excluir(db, negocio_id: int) -> None:

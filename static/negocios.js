@@ -7,7 +7,11 @@
    Usa os utilitários globais de app.js ($, $$, api, esc, toast, brl, debounce, carregarSecao, vencerCache).
    ========================================================================== */
 (() => {
-  const ng = { vendedor: "", q: "", url: "", dados: null, arrasto: null, redesenhar: false, aba: null, filtrosAbertos: false };
+  const ng = { vendedor: "", q: "", periodo: "", de: "", ate: "", etapa: "", url: "", dados: null, arrasto: null,
+    redesenhar: false, aba: null, filtrosAbertos: false, salvando: new Set() };
+  // período = previsão de fechamento
+  const PERIODOS = [["", "Qualquer data"], ["vencidos", "Previsão vencida (em aberto)"], ["mes", "Fecham este mês"],
+    ["30", "Fecham nos próximos 30 dias"], ["proximo", "Fecham no próximo mês"], ["personalizado", "Personalizado"]];
   const FRESCO = 60000;
   const ICO_CAL = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>';
   const ICO_USER = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0112 0v1"/></svg>';
@@ -45,20 +49,42 @@
   const buscar = debounce((texto) => { const q = texto.trim(); if (q !== ng.q) { ng.q = q; carregar(); } }, 300);
 
   function renderFiltros() {
-    const ativos = ng.vendedor ? 1 : 0;
+    const ativos = [ng.vendedor, ng.periodo, ng.etapa].filter(Boolean).length;
+    const etapas = (ng.dados && ng.dados.colunas) || [];
     $("#ng-filtros").innerHTML = `
       <input type="search" id="ng-busca" class="tk-busca" placeholder="Pesquisar oportunidade, empresa, contato ou responsável" value="${esc(ng.q)}" aria-label="Pesquisar negócios">
       <button type="button" class="btn btn-sm tk-filtros-btn" data-ng-filtros aria-expanded="${ng.filtrosAbertos}">Filtros${ativos ? ` (${ativos})` : ""}</button>
       <div class="tk-mais${ng.filtrosAbertos ? " aberto" : ""}">
         <label class="filter filter-inline"><span>Responsável</span><select id="ng-vendedor"><option value="">Todos</option>
           ${vendedores().map((v) => `<option${v === ng.vendedor ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+        <label class="filter filter-inline"><span>Período</span><select id="ng-periodo">
+          ${PERIODOS.map(([k, r]) => `<option value="${k}"${k === ng.periodo ? " selected" : ""}>${r}</option>`).join("")}</select></label>
+        ${ng.periodo === "personalizado" ? `<label class="filter filter-inline"><span>De</span><input type="date" id="ng-de" value="${esc(ng.de)}"></label>
+          <label class="filter filter-inline"><span>Até</span><input type="date" id="ng-ate" value="${esc(ng.ate)}"></label>` : ""}
+        <label class="filter filter-inline"><span>Etapa</span><select id="ng-etapa"><option value="">Todas</option>
+          ${etapas.map((c) => `<option value="${esc(c.id)}"${c.id === ng.etapa ? " selected" : ""}>${esc(c.nome)}</option>`).join("")}</select></label>
       </div>`;
+  }
+
+  const pad = (x) => String(x).padStart(2, "0");
+  const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+  function periodo() {
+    const h = ng.dados && ng.dados.hoje ? new Date(`${ng.dados.hoje}T12:00:00`) : new Date();
+    if (ng.periodo === "mes") return [iso(new Date(h.getFullYear(), h.getMonth(), 1)), iso(new Date(h.getFullYear(), h.getMonth() + 1, 0))];
+    if (ng.periodo === "30") { const f = new Date(h); f.setDate(f.getDate() + 30); return [iso(h), iso(f)]; }
+    if (ng.periodo === "proximo") return [iso(new Date(h.getFullYear(), h.getMonth() + 1, 1)), iso(new Date(h.getFullYear(), h.getMonth() + 2, 0))];
+    if (ng.periodo === "personalizado") return [ng.de, ng.ate];
+    return ["", ""];
   }
 
   function url() {
     const qs = new URLSearchParams();
     if (ng.vendedor) qs.set("vendedor", ng.vendedor);
     if (ng.q) qs.set("q", ng.q);
+    if (ng.etapa) qs.set("etapa", ng.etapa);
+    if (ng.periodo === "vencidos") qs.set("vencidos", "1");
+    else { const [de, ate] = periodo(); if (de) qs.set("de", de); if (ate) qs.set("ate", ate); }
     return `/api/negocios${qs.toString() ? `?${qs}` : ""}`;
   }
 
@@ -68,7 +94,9 @@
     try {
       await carregarSecao(u, (d) => {
         if (ng.url !== u) return;                 // filtro já mudou: resposta antiga não vale
+        const etapasMudaram = !ng.dados || JSON.stringify(ng.dados.colunas.map((c) => [c.id, c.nome])) !== JSON.stringify(d.colunas.map((c) => [c.id, c.nome]));
         ng.dados = d;
+        if (etapasMudaram) renderFiltros();      // a lista de etapas do filtro acompanha as etapas do funil
         render();
       }, { fresco: FRESCO, box: $("#ng-corpo"), chave: "negocios" });
     } catch (err) {
@@ -81,12 +109,12 @@
   function renderIndicadores() {
     const i = ng.dados.indicadores;
     const kpi = (rotulo, valor, sub = "", cls = "") => `<div class="kpi ${cls}"><span class="kpi-label">${rotulo}</span><b>${valor}</b>${sub ? `<span class="kpi-sub muted">${sub}</span>` : ""}</div>`;
-    $("#ng-ind").innerHTML = kpi("Oportunidades", n(i.total), ng.vendedor || ng.q ? "com os filtros" : "no funil")
+    $("#ng-ind").innerHTML = kpi("Oportunidades", n(i.total), ng.vendedor || ng.q || ng.periodo || ng.etapa ? "com os filtros" : "no funil")
       + kpi("Em negociação", n(i.abertos), "em aberto")
       + kpi("Valor em negociação", brl(i.valor_aberto))
       + kpi("Ganhos", n(i.ganhos), brl(i.valor_ganho), "ok")
       + kpi("Perdidos", n(i.perdidos), brl(i.valor_perdido), "muted-kpi");
-    $("#ng-sub").textContent = `${n(i.total)} oportunidade(s) · arraste o cartão para mudar a etapa`;
+    $("#ng-sub").textContent = `${n(i.total)} oportunidade(s) · arraste o cartão para mudar a etapa ou a ordem`;
   }
 
   const opcoesEtapa = (x) => ng.dados.colunas.map((c) => `<option value="${esc(c.id)}"${c.id === x.etapa ? " selected" : ""}>${esc(c.nome)}</option>`).join("");
@@ -96,6 +124,7 @@
     return `<article class="kb-card ng-card${x.atrasado ? " atrasada" : ""}" data-ng="${x.id}"${soToque() ? "" : ' draggable="true"'} tabindex="0"
         title="${soToque() ? "Toque para ver os detalhes" : "Arraste para outra etapa ou clique para ver os detalhes"}">
       <div class="kb-l1"><b class="ng-titulo">${esc(x.titulo)}</b></div>
+      <div class="ng-etapa-atual"><i class="kb-cor cor-${esc(x.etapa_cor || "cinza")}"></i>${esc(x.etapa_nome)}</div>
       <div class="kb-cliente ng-empresa">${x.cliente_id ? `<a href="#cliente/${x.cliente_id}" class="ng-link">${esc(x.nome_empresa)}</a>` : esc(x.nome_empresa)}${x.contato ? ` <span class="muted">· ${esc(x.contato)}</span>` : ""}</div>
       <div class="ng-valor">${x.valor_centavos != null ? brl(x.valor_centavos) : `<span class="muted">sem valor</span>`}</div>
       <div class="kb-meta">${x.previsao_fechamento ? `<span title="${fechado ? "Previsão de fechamento" : "Previsão de fechamento"}">${ICO_CAL} ${esc(dataBR(x.previsao_fechamento))}</span>` : ""}
@@ -117,7 +146,7 @@
     const antigo = $("#ng-corpo .kanban");
     const rolagem = antigo ? { x: antigo.scrollLeft, listas: Object.fromEntries($$("#ng-corpo .kb-lista").map((l) => [l.dataset.col, l.scrollTop])) } : null;
     const aviso = d.mostrados < d.indicadores.total
-      ? `<p class="notice">Mostrando ${n(d.mostrados)} de ${n(d.indicadores.total)} oportunidades. Use a pesquisa ou o filtro de responsável para ver as demais.</p>` : "";
+      ? `<p class="notice">Mostrando ${n(d.mostrados)} de ${n(d.indicadores.total)} oportunidades. Use a pesquisa ou os filtros para ver as demais.</p>` : "";
     $("#ng-corpo").innerHTML = `${aviso}<div class="kb-abas" role="tablist" aria-label="Etapas do funil">${d.colunas.map((c) => `
         <button type="button" role="tab" class="kb-aba${c.id === ng.aba ? " ativa" : ""}" data-ng-aba="${esc(c.id)}" aria-selected="${c.id === ng.aba}">
           <i class="kb-cor cor-${esc(c.cor)}"></i>${esc(c.nome)} <span data-ng-total="${esc(c.id)}">${n(c.total)}</span></button>`).join("")}</div>
@@ -145,32 +174,52 @@
     $$(`[data-ng-valor="${CSS.escape(colId)}"]`).forEach((el) => { el.textContent = brl(c.valor_centavos); });
   }
 
-  async function mover(id, destino, el = null) {
+  /* Move o cartão para `destino`, logo acima do cartão `antes` (id) ou, sem ele, no fim da etapa ("Mover para" usa
+     o topo). Serve também para reordenar dentro da etapa. Um cartão sendo gravado não aceita outro movimento. */
+  async function mover(id, destino, el = null, antes = null) {
     const x = negocio(id);
-    if (!x || x.etapa === destino || !coluna(destino)) return;
+    if (!x || !coluna(destino)) return;
+    if (ng.salvando.has(id)) { toast("Este negócio ainda está sendo salvo. Aguarde um instante."); return; }
     const card = el || $(`.ng-card[data-ng="${id}"]`);
-    const origem = card ? { pai: card.parentElement, prox: card.nextSibling } : null;
     const lista = $(`#ng-corpo .kb-lista[data-col="${CSS.escape(destino)}"]`);
-    if (card && lista) { lista.querySelector(".kb-vazio")?.remove(); lista.prepend(card); card.classList.add("salvando"); }
+    if (antes === id) return;
+    const ordemAtual = coluna(x.etapa).negocios.map((y) => y.id);
+    const proximo = ordemAtual[ordemAtual.indexOf(id) + 1] ?? null;
+    if (x.etapa === destino && (antes ?? null) === proximo) return;           // soltou no mesmo lugar
+    const origem = card ? { pai: card.parentElement, prox: card.nextSibling } : null;
+    if (card && lista) {
+      lista.querySelector(".kb-vazio")?.remove();
+      const ref = antes ? lista.querySelector(`.ng-card[data-ng="${antes}"]`) : null;
+      if (ref) lista.insertBefore(card, ref); else lista.append(card);
+      card.classList.add("salvando");
+    }
     const de = x.etapa, valor = x.valor_centavos || 0;
-    ajustar(de, -1, -valor); ajustar(destino, 1, valor);
+    const mudaEtapa = de !== destino;
+    if (mudaEtapa) { ajustar(de, -1, -valor); ajustar(destino, 1, valor); }
+    ng.salvando.add(id);
     let r;
     try {
-      r = await api(`/api/negocios/${id}/mover`, { method: "POST", json: { etapa: destino } });
+      r = await api(`/api/negocios/${id}/mover`, { method: "POST", json: { etapa: destino, antes_de: antes } });
     } catch (err) {
-      ajustar(destino, -1, -valor); ajustar(de, 1, valor);
+      ng.salvando.delete(id);
+      if (mudaEtapa) { ajustar(destino, -1, -valor); ajustar(de, 1, valor); }
       if (card && origem) { origem.pai.insertBefore(card, origem.prox); card.classList.remove("salvando"); }
       if (card) { const s = card.querySelector("select[data-ng-mover]"); if (s) s.value = de; }
       toast(`Não foi possível mover o negócio: ${err.message}`, "error");
       return;
     }
+    ng.salvando.delete(id);
     const novo = r.negocio;
     if (novo.etapa_tipo === "ganho" && x.etapa_tipo !== "ganho") toast(`Negócio ganho: ${novo.titulo}.`);
     else if (novo.etapa_tipo === "perdido" && x.etapa_tipo !== "perdido") toast(`Negócio marcado como perdido: ${novo.titulo}.`);
+    else if (!mudaEtapa) toast("Ordem salva.");
     // dados guardados corrigidos no lugar; o cartão mostra o que o servidor gravou; os indicadores conferem com o banco
     const cDe = coluna(de), cPara = coluna(novo.etapa);
     if (cDe) cDe.negocios = cDe.negocios.filter((y) => y.id !== id);
-    if (cPara) cPara.negocios.unshift(novo);
+    if (cPara) {
+      const i = antes ? cPara.negocios.findIndex((y) => y.id === antes) : -1;
+      cPara.negocios.splice(i >= 0 ? i : cPara.negocios.length, 0, novo);
+    }
     if (card && card.isConnected) card.outerHTML = cartao(novo);
     vencerCache((u) => u.startsWith("/api/negocios"));
     carregar();
@@ -194,14 +243,19 @@
       e.dataTransfer.dropEffect = "move";
       $$("#ng-corpo .kb-lista.alvo").forEach((l) => l !== lista && l.classList.remove("alvo"));
       lista.classList.add("alvo");
+      // linha que mostra onde o cartão vai entrar (acima do cartão sob o ponteiro, ou no fim)
+      const antes = cartaoAbaixo(lista, e.clientY);
+      $$("#ng-corpo .ng-marca").forEach((m) => m.classList.remove("ng-marca", "ng-marca-fim"));
+      if (antes) antes.classList.add("ng-marca"); else lista.classList.add("ng-marca-fim");
     });
     box.addEventListener("drop", (e) => {
       const lista = e.target.closest(".kb-lista");
       if (!lista || !ng.arrasto) return;
       e.preventDefault();
       const { id, el } = ng.arrasto;
+      const antes = cartaoAbaixo(lista, e.clientY);
       limparArrasto();
-      mover(id, lista.dataset.col, el.isConnected ? el : null);
+      mover(id, lista.dataset.col, el.isConnected ? el : null, antes ? +antes.dataset.ng : null);
     });
     // celular: deslizar para os lados troca a etapa mostrada
     let ini = null;
@@ -214,8 +268,15 @@
     });
   }
 
+  // primeiro cartão (fora o arrastado) cuja metade fica abaixo do ponteiro: o arrastado entra acima dele
+  function cartaoAbaixo(lista, y) {
+    const arrastado = ng.arrasto && ng.arrasto.el;
+    return [...lista.querySelectorAll(".ng-card")].find((c) => c !== arrastado && y < c.getBoundingClientRect().top + c.offsetHeight / 2) || null;
+  }
+
   function limparArrasto() {
     if (ng.arrasto && ng.arrasto.el) ng.arrasto.el.classList.remove("arrastando");
+    $$("#ng-corpo .ng-marca, #ng-corpo .ng-marca-fim").forEach((m) => m.classList.remove("ng-marca", "ng-marca-fim"));
     $$("#ng-corpo .kb-lista.alvo").forEach((l) => l.classList.remove("alvo"));
     ng.arrasto = null;
     if (ng.redesenhar) render();
@@ -247,12 +308,49 @@
   }
 
   function onMudanca(e) {
-    if (e.target.dataset.ngMover) { mover(+e.target.dataset.ngMover, e.target.value); return; }
-    if (e.target.id === "ng-vendedor") { ng.vendedor = e.target.value; renderFiltros(); carregar(); }
+    if (e.target.dataset.ngMover) {
+      const destino = coluna(e.target.value);
+      const topo = destino && destino.negocios.find((y) => y.id !== +e.target.dataset.ngMover);
+      mover(+e.target.dataset.ngMover, e.target.value, null, topo ? topo.id : null);
+      return;
+    }
+    const id = e.target.id;
+    if (id === "ng-vendedor") ng.vendedor = e.target.value;
+    else if (id === "ng-etapa") ng.etapa = e.target.value;
+    else if (id === "ng-periodo") {
+      ng.periodo = e.target.value;
+      if (ng.periodo === "personalizado" && !ng.de) { const [a, b] = (() => { const h = new Date(); const f = new Date(h); f.setDate(f.getDate() + 30); return [iso(h), iso(f)]; })(); ng.de = a; ng.ate = b; }
+    } else if (id === "ng-de") ng.de = e.target.value;
+    else if (id === "ng-ate") ng.ate = e.target.value;
+    else return;
+    renderFiltros(); carregar();
   }
 
   /* --------------------------------------------------------------- cadastro / edição */
-  const fm = { id: null, cliente: null, salvando: false, etapas: [] };
+  const fm = { id: null, cliente: null, clienteSalvo: null, salvando: false, etapas: [], tarefas: [] };
+
+  /* Tarefas da oportunidade (as mesmas da tela Tarefas, ligadas pelo campo "Oportunidade" da tarefa). */
+  function renderTarefas(d) {
+    fm.tarefas = d.tarefas || [];
+    const ag = window.agenda;
+    $("#ng-tarefas-n").textContent = d.tarefas_total ? `(${n(d.tarefas_total)})` : "";
+    $("#ng-nova-tarefa").disabled = !fm.clienteSalvo;
+    $("#ng-nova-tarefa").title = fm.clienteSalvo ? "Agendar uma tarefa ligada a esta oportunidade"
+      : "Tarefas precisam de um cliente cadastrado: escolha o cliente e salve a oportunidade";
+    $("#ng-tarefas").innerHTML = fm.tarefas.length ? `<ul class="ng-tarefas">${fm.tarefas.map((v) => `<li>
+        <button type="button" class="link" data-ng-tarefa="${v.id}">${ag.tipoTag(v)} ${esc(v.tipo_rotulo || ag.rotuloTipo(v.tipo))}</button>
+        <span class="muted">${esc(ag.dataBR(v.data))}${v.hora ? ` ${esc(v.hora)}` : ""} · ${esc(v.vendedor || "sem responsável")}</span>
+        <span class="kb-etapa"><i class="kb-cor cor-${esc(v.etapa_cor || "cinza")}"></i>${esc(v.etapa_nome || v.status_rotulo)}</span>
+        ${v.atrasada ? `<span class="vis-status st-atrasada">Atrasada</span>` : ""}</li>`).join("")}</ul>
+        ${d.tarefas_total > fm.tarefas.length ? `<p class="help">Mostrando ${fm.tarefas.length} de ${n(d.tarefas_total)}.</p>` : ""}`
+      : `<p class="muted">Nenhuma tarefa ligada. ${fm.clienteSalvo ? "Use “+ Nova tarefa” ou escolha esta oportunidade no campo “Oportunidade” de uma tarefa." : "Tarefas precisam de um cliente cadastrado."}</p>`;
+  }
+
+  async function tarefaSalva() {
+    if (!fm.id || !$("#dlg-negocio").open) return;
+    const id = fm.id;
+    try { const d = await api(`/api/negocios/${id}`); if (fm.id === id) renderTarefas(d); } catch { /* lista é complementar */ }
+  }
 
   function dialogo() {
     let dlg = $("#dlg-negocio");
@@ -279,6 +377,9 @@
           <div class="field w2"><label for="ng-f-etapa">Etapa do funil</label><select id="ng-f-etapa"></select><small class="err" id="ng-err-etapa"></small></div>
           <div class="field w4"><label for="ng-f-obs">Observações</label><textarea id="ng-f-obs" rows="3" maxlength="2000"></textarea><small class="err" id="ng-err-observacoes"></small></div>
         </div>
+        <div id="ng-tarefas-box" hidden><div class="ng-tarefas-cab"><h3 class="agenda-sub">Tarefas desta oportunidade <span class="muted" id="ng-tarefas-n"></span></h3>
+            <button type="button" class="btn btn-sm" id="ng-nova-tarefa">+ Nova tarefa</button></div>
+          <div id="ng-tarefas"></div></div>
         <div id="ng-hist-box" hidden><h3 class="agenda-sub">Histórico de etapas</h3><ul class="vis-hist" id="ng-hist"></ul></div>
       </div>
       <footer class="modal-foot">
@@ -293,7 +394,15 @@
       if (e.target.closest("[data-ng-fechar]")) { dlg.close(); return; }
       const res = e.target.closest(".vis-res");
       if (res) { fm.cliente = { id: +res.dataset.id, nome: res.dataset.nome, codigo: res.dataset.codigo }; $("#ng-resultados").innerHTML = ""; $("#ng-f-busca").value = ""; renderCliente(); return; }
-      if (e.target.closest("[data-ng-trocar]")) { fm.cliente = null; renderCliente(); $("#ng-f-busca").focus(); }
+      if (e.target.closest("[data-ng-trocar]")) { fm.cliente = null; renderCliente(); $("#ng-f-busca").focus(); return; }
+      if (e.target.closest(".ng-abrir-cliente")) { dlg.close(); return; }          // o link leva ao cadastro do cliente
+      const t = e.target.closest("[data-ng-tarefa]");
+      if (t) { const v = fm.tarefas.find((x) => x.id === +t.dataset.ngTarefa); if (v) window.agenda.editarVisita(v.id, tarefaSalva, v); }
+    });
+    $("#ng-nova-tarefa").addEventListener("click", () => {
+      if (!fm.id || !fm.clienteSalvo) return;
+      window.agenda.abrirVisita({ cliente: { ...fm.clienteSalvo, vendedor: $("#ng-f-vendedor").value || "" },
+        negocio: { id: fm.id, titulo: $("#ng-f-titulo").value }, tipo: "whatsapp", aoSalvar: tarefaSalva });
     });
     $("#ng-f-busca").addEventListener("input", (e) => buscarClientes(e.target.value));
     $("#form-negocio").addEventListener("submit", salvar);
@@ -314,6 +423,7 @@
 
   function renderCliente() {
     $("#ng-cliente").innerHTML = fm.cliente ? `<b>${esc(fm.cliente.nome)}</b> <span class="muted">${esc(fm.cliente.codigo || "")}</span>
+      <a class="link ng-abrir-cliente" href="#cliente/${fm.cliente.id}">Abrir cadastro do cliente</a>
       <button type="button" class="link" data-ng-trocar>Trocar</button>` : "";
     $("#ng-busca-box").hidden = !!fm.cliente;
     $("#ng-empresa-box").hidden = !!fm.cliente;
@@ -337,6 +447,8 @@
     $("#ng-titulo-dlg").textContent = "Novo negócio";
     preencher({ etapa: (fm.etapas.find((c) => c.tipo === "aberta") || {}).id, vendedor: padrao.vendedor || "" });
     $("#ng-hist-box").hidden = true;
+    $("#ng-tarefas-box").hidden = true;
+    fm.clienteSalvo = null; fm.tarefas = [];
     $("#ng-excluir").hidden = true;
     dlg.showModal();
     $("#ng-f-titulo").focus();
@@ -350,6 +462,7 @@
     Object.assign(fm, { id, salvando: false });
     const aplicar = (x) => {
       fm.cliente = x.cliente_id ? { id: x.cliente_id, nome: x.cliente_nome || x.nome_empresa, codigo: x.codigo } : null;
+      fm.clienteSalvo = fm.cliente ? { ...fm.cliente } : null;
       $("#ng-titulo-dlg").textContent = "Editar negócio";
       preencher(x);
     };
@@ -357,11 +470,15 @@
     $("#ng-excluir").hidden = false;
     $("#ng-hist-box").hidden = false;
     $("#ng-hist").innerHTML = `<li class="muted">Carregando…</li>`;
+    $("#ng-tarefas-box").hidden = false;
+    $("#ng-tarefas").innerHTML = `<p class="muted">Carregando…</p>`;
+    $("#ng-nova-tarefa").disabled = true;
     if (!dlg.open) dlg.showModal();
     try {
       const d = await api(`/api/negocios/${id}`);
       if (fm.id !== id) return;
       if (!conhecido) aplicar(d.negocio);
+      renderTarefas(d);
       $("#ng-hist").innerHTML = d.historico.length ? d.historico.map((h) => `<li><b>${esc(h.etapa_anterior ? `${h.etapa_anterior} → ${h.etapa_nova}` : `Cadastrado em ${h.etapa_nova}`)}</b>
         <span class="muted">${esc(dataBR(h.alterado_em))} ${esc((h.alterado_em || "").slice(11, 16))} · ${esc(h.usuario || "usuário não identificado")}</span></li>`).join("")
         : `<li class="muted">Sem mudanças registradas.</li>`;
