@@ -26,7 +26,7 @@
     if (params.vendedor !== undefined || params.q !== undefined) {
       if (params.vendedor !== undefined) ng.vendedor = params.vendedor;
       if (params.q !== undefined) ng.q = params.q;
-      history.replaceState(null, "", "#negocios");
+      history.replaceState(null, "", "#oportunidades");
       $("#ng-busca") && ($("#ng-busca").value = ng.q);
     }
     if (!$("#ng-corpo")) {
@@ -52,7 +52,7 @@
     const ativos = [ng.vendedor, ng.periodo, ng.etapa].filter(Boolean).length;
     const etapas = (ng.dados && ng.dados.colunas) || [];
     $("#ng-filtros").innerHTML = `
-      <input type="search" id="ng-busca" class="tk-busca" placeholder="Pesquisar oportunidade, empresa, contato ou responsável" value="${esc(ng.q)}" aria-label="Pesquisar negócios">
+      <input type="search" id="ng-busca" class="tk-busca" placeholder="Pesquisar oportunidade, empresa, contato ou responsável" value="${esc(ng.q)}" aria-label="Pesquisar oportunidades">
       <button type="button" class="btn btn-sm tk-filtros-btn" data-ng-filtros aria-expanded="${ng.filtrosAbertos}">Filtros${ativos ? ` (${ativos})` : ""}</button>
       <div class="tk-mais${ng.filtrosAbertos ? " aberto" : ""}">
         <label class="filter filter-inline"><span>Responsável</span><select id="ng-vendedor"><option value="">Todos</option>
@@ -101,7 +101,7 @@
       }, { fresco: FRESCO, box: $("#ng-corpo"), chave: "negocios" });
     } catch (err) {
       if (ng.url !== u) return;
-      $("#ng-corpo").innerHTML = `<div class="notice erro">Não foi possível carregar os negócios: ${esc(err.message)}
+      $("#ng-corpo").innerHTML = `<div class="notice erro">Não foi possível carregar as oportunidades: ${esc(err.message)}
         <button type="button" class="btn btn-sm" data-ng-tentar>Tentar de novo</button></div>`;
     }
   }
@@ -131,7 +131,7 @@
         <span title="Responsável">${ICO_USER} ${esc(x.vendedor || "—")}</span>
         ${x.atrasado ? `<span class="vis-status st-atrasada">Previsão vencida</span>` : ""}
         ${fechado && x.fechado_em ? `<span>${x.etapa_tipo === "ganho" ? "ganho" : "perdido"} em ${esc(dataBR(x.fechado_em))}</span>` : ""}</div>
-      <label class="kb-mover"><span>Mover para</span><select data-ng-mover="${x.id}" aria-label="Mover negócio para outra etapa">${opcoesEtapa(x)}</select></label>
+      <label class="kb-mover"><span>Mover para</span><select data-ng-mover="${x.id}" aria-label="Mover oportunidade para outra etapa">${opcoesEtapa(x)}</select></label>
     </article>`;
   }
 
@@ -154,7 +154,7 @@
       <section class="kb-col${c.id === ng.aba ? " ativa" : ""}" data-col="${esc(c.id)}" aria-label="${esc(c.nome)}">
         <header class="kb-cab"><i class="kb-cor cor-${esc(c.cor)}"></i><b>${esc(c.nome)}</b><span class="kb-total" data-ng-total="${esc(c.id)}">${n(c.total)}</span></header>
         <div class="ng-col-valor muted" data-ng-valor="${esc(c.id)}">${brl(c.valor_centavos)}</div>
-        <div class="kb-lista" data-col="${esc(c.id)}">${c.negocios.map(cartao).join("") || `<p class="kb-vazio">Nenhum negócio</p>`}</div>
+        <div class="kb-lista" data-col="${esc(c.id)}">${c.negocios.map(cartao).join("") || `<p class="kb-vazio">Nenhuma oportunidade</p>`}</div>
       </section>`).join("")}</div>`;
     if (rolagem) {
       $("#ng-corpo .kanban").scrollLeft = rolagem.x;
@@ -179,7 +179,7 @@
   async function mover(id, destino, el = null, antes = null) {
     const x = negocio(id);
     if (!x || !coluna(destino)) return;
-    if (ng.salvando.has(id)) { toast("Este negócio ainda está sendo salvo. Aguarde um instante."); return; }
+    if (ng.salvando.has(id)) { toast("Esta oportunidade ainda está sendo salva. Aguarde um instante."); return; }
     const card = el || $(`.ng-card[data-ng="${id}"]`);
     const lista = $(`#ng-corpo .kb-lista[data-col="${CSS.escape(destino)}"]`);
     if (antes === id) return;
@@ -205,13 +205,13 @@
       if (mudaEtapa) { ajustar(destino, -1, -valor); ajustar(de, 1, valor); }
       if (card && origem) { origem.pai.insertBefore(card, origem.prox); card.classList.remove("salvando"); }
       if (card) { const s = card.querySelector("select[data-ng-mover]"); if (s) s.value = de; }
-      toast(`Não foi possível mover o negócio: ${err.message}`, "error");
+      toast(`Não foi possível mover a oportunidade: ${err.message}`, "error");
       return;
     }
     ng.salvando.delete(id);
     const novo = r.negocio;
-    if (novo.etapa_tipo === "ganho" && x.etapa_tipo !== "ganho") toast(`Negócio ganho: ${novo.titulo}.`);
-    else if (novo.etapa_tipo === "perdido" && x.etapa_tipo !== "perdido") toast(`Negócio marcado como perdido: ${novo.titulo}.`);
+    if (novo.etapa_tipo === "ganho" && x.etapa_tipo !== "ganho") toast(`Oportunidade ganha: ${novo.titulo}.`);
+    else if (novo.etapa_tipo === "perdido" && x.etapa_tipo !== "perdido") toast(`Oportunidade marcada como perdida: ${novo.titulo}.`);
     else if (!mudaEtapa) toast("Ordem salva.");
     // dados guardados corrigidos no lugar; o cartão mostra o que o servidor gravou; os indicadores conferem com o banco
     const cDe = coluna(de), cPara = coluna(novo.etapa);
@@ -359,7 +359,7 @@
     dlg.id = "dlg-negocio";
     dlg.className = "modal modal-lg";
     dlg.innerHTML = `<form id="form-negocio" novalidate>
-      <header class="modal-head"><h2 id="ng-titulo-dlg">Novo negócio</h2><button type="button" class="icon-btn" data-ng-fechar aria-label="Fechar">&times;</button></header>
+      <header class="modal-head"><h2 id="ng-titulo-dlg">Nova oportunidade</h2><button type="button" class="icon-btn" data-ng-fechar aria-label="Fechar">&times;</button></header>
       <div class="modal-body">
         <div class="form-error" id="ng-erro" hidden></div>
         <div class="form-grid vis-grade">
@@ -444,7 +444,7 @@
     limparErros();
     Object.assign(fm, { id: null, cliente: padrao.cliente || null, salvando: false });
     fm.etapas = await etapasAtuais();
-    $("#ng-titulo-dlg").textContent = "Novo negócio";
+    $("#ng-titulo-dlg").textContent = "Nova oportunidade";
     preencher({ etapa: (fm.etapas.find((c) => c.tipo === "aberta") || {}).id, vendedor: padrao.vendedor || "" });
     $("#ng-hist-box").hidden = true;
     $("#ng-tarefas-box").hidden = true;
@@ -463,7 +463,7 @@
     const aplicar = (x) => {
       fm.cliente = x.cliente_id ? { id: x.cliente_id, nome: x.cliente_nome || x.nome_empresa, codigo: x.codigo } : null;
       fm.clienteSalvo = fm.cliente ? { ...fm.cliente } : null;
-      $("#ng-titulo-dlg").textContent = "Editar negócio";
+      $("#ng-titulo-dlg").textContent = "Editar oportunidade";
       preencher(x);
     };
     if (conhecido) aplicar(conhecido);
@@ -515,7 +515,7 @@
     try {
       const d = await api(fm.id ? `/api/negocios/${fm.id}` : "/api/negocios", { method: fm.id ? "PUT" : "POST", json: corpo });
       $("#dlg-negocio").close();
-      toast(d.mensagem || "Negócio salvo.");
+      toast(d.mensagem || "Oportunidade salva.");
       vencerCache((u) => u.startsWith("/api/negocios"));
       document.dispatchEvent(new CustomEvent("negocio-salvo", { detail: d.negocio }));
       if ($("#ng-corpo")) carregar();
@@ -530,13 +530,13 @@
     const titulo = $("#ng-f-titulo").value;
     $("#dlg-negocio").close();
     confirmDialog({
-      title: "Excluir negócio",
+      title: "Excluir oportunidade",
       html: `<p>Excluir a oportunidade <b>${esc(titulo)}</b>? O histórico de etapas dela também será apagado.
         Cliente, tarefas e contratos não são alterados.</p>`,
       label: "Excluir",
       action: async () => {
         await api(`/api/negocios/${id}`, { method: "DELETE" });
-        toast("Negócio excluído.");
+        toast("Oportunidade excluída.");
         vencerCache((u) => u.startsWith("/api/negocios"));
         document.dispatchEvent(new CustomEvent("negocio-salvo", { detail: null }));
         if ($("#ng-corpo")) carregar();

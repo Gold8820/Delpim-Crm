@@ -170,10 +170,10 @@
         <b>Cancelada</b> e <b>Não realizada</b>. A etapa de <b>entrada</b> recebe as tarefas novas daquele tipo.`,
     }),
     negocios: (aoSalvar) => abrir({
-      titulo: "Etapas do funil de negócios", url: "/api/configuracoes/negocios", item: "negócio(s)", entrada: false, aoSalvar,
+      titulo: "Etapas do funil de oportunidades", url: "/api/configuracoes/negocios", item: "oportunidade(s)", entrada: false, aoSalvar,
       tipos: { aberta: "Em andamento", ganho: "Ganho", perdido: "Perdido" },
       ajuda: `Etapas do funil comercial. Renomeie, reordene (arraste pela alça ou use as setas) e escolha a cor.
-        O tipo define os indicadores: <b>Em andamento</b> entra no valor em negociação; <b>Ganho</b> e <b>Perdido</b> fecham o negócio
+        O tipo define os indicadores: <b>Em andamento</b> entra no valor em negociação; <b>Ganho</b> e <b>Perdido</b> fecham a oportunidade
         (com data e usuário no histórico). O funil precisa de pelo menos uma etapa de cada tipo.`,
     }),
   };

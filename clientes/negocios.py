@@ -29,7 +29,7 @@ OBRIGATORIOS = ("aberta", "ganho", "perdido")
 LIMITE_QUADRO = 1000          # negócios por tela (com os filtros); o total real é sempre informado
 
 PADRAO = [
-    {"id": "novo", "nome": "Novo negócio", "tipo": "aberta", "cor": "cinza", "entrada": False},
+    {"id": "novo", "nome": "Nova oportunidade", "tipo": "aberta", "cor": "cinza", "entrada": False},
     {"id": "primeiro_contato", "nome": "Primeiro contato", "tipo": "aberta", "cor": "azul", "entrada": False},
     {"id": "em_negociacao", "nome": "Em negociação", "tipo": "aberta", "cor": "amarelo", "entrada": False},
     {"id": "proposta_enviada", "nome": "Proposta enviada", "tipo": "aberta", "cor": "roxo", "entrada": False},
@@ -109,7 +109,7 @@ def salvar_etapas(db, body, usuario=None) -> dict:
             pendentes.append({"id": rid, "nome": c["nome"], "total": n_antigo[rid],
                               "opcoes": [{"id": x["id"], "nome": x["nome"]} for x in novas if x["tipo"] == c["tipo"]]})
     if pendentes:
-        raise NegocioErro("Escolha para onde vão os negócios das etapas excluídas.", {"destinos": pendentes},
+        raise NegocioErro("Escolha para onde vão as oportunidades das etapas excluídas.", {"destinos": pendentes},
                           status=409)
     stamp = visitas.agora().isoformat(timespec="seconds")
     for rid, c in antigos.items():
@@ -339,7 +339,7 @@ def atualizar(db, negocio_id: int, body, usuario=None) -> dict:
     cfg = load(db)
     atual = get(db, negocio_id)
     if atual is None:
-        raise NegocioErro("Negócio não encontrado.", status=404)
+        raise NegocioErro("Oportunidade não encontrada.", status=404)
     v = _validar(db, cfg, body, atual)
     stamp = visitas.agora().isoformat(timespec="seconds")
     v["fechado_em"] = _fechamento(cfg, atual["etapa"], v["etapa"], atual["fechado_em"], stamp)
@@ -378,4 +378,4 @@ def mover(db, negocio_id: int, etapa, antes_de=None, usuario=None) -> dict:
 def excluir(db, negocio_id: int) -> None:
     """Apaga só o negócio (e o histórico dele, em cascata). Cliente, tarefas e contratos não são tocados."""
     if db.execute("DELETE FROM negocios WHERE id = %s RETURNING id", (negocio_id,)).fetchone() is None:
-        raise NegocioErro("Negócio não encontrado.", status=404)
+        raise NegocioErro("Oportunidade não encontrada.", status=404)

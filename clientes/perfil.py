@@ -431,6 +431,13 @@ def diagnostico(db) -> dict:
         "COUNT(*) FILTER (WHERE " + " OR ".join(f"({c})" for c in PENDENCIAS.values()) + ") AS com_pendencia, "
         f"{pend} FROM clientes c").fetchone()
     total = r["total"]
+    # Carteira = clientes com pelo menos um contrato vinculado (cada cliente uma vez, com 1 ou vários contratos);
+    # contratos contados um a um. Contrato sem cliente não deveria existir (cliente_id é obrigatório): conferido mesmo assim.
+    k = db.execute(
+        "SELECT (SELECT COUNT(*) FROM contratos) AS contratos, "
+        "(SELECT COUNT(*) FROM contratos ct WHERE NOT EXISTS (SELECT 1 FROM clientes c WHERE c.id = ct.cliente_id)) AS orfaos, "
+        "(SELECT COUNT(*) FROM (SELECT 1 FROM contratos GROUP BY lower(trim(numero)) HAVING COUNT(*) > 1) d) AS duplicados"
+    ).fetchone()
     tipos = {(t or "Pendente de identificação"): q for t, q in db.execute(
         "SELECT tipo_cadastro, COUNT(*) FROM clientes GROUP BY 1 ORDER BY 2 DESC").fetchall()}
     identificados = {k: total - r[f"p_{k}"] for k in PENDENCIAS}
@@ -442,6 +449,8 @@ def diagnostico(db) -> dict:
                     "pendentes": r[f"p_{k}"]} for k in PENDENCIAS],
         "contabilidade": {"escritorio": r["com_escritorio"]},
         "situacao_contratual": {"Contratado": r["contratados"], "Cliente sem contrato": total - r["contratados"]},
+        "carteira": {"clientes": r["contratados"], "contratos": k["contratos"], "fora_da_carteira": total - r["contratados"],
+                     "contratos_sem_cliente": k["orfaos"], "numeros_duplicados": k["duplicados"]},
         "tipos": tipos,
         "regiao1_cep": _diagnostico_cep(db),
     }

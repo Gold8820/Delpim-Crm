@@ -121,10 +121,15 @@
     const tipos = d.tipos || {};
     const kpi = (rotulo, valor, filtro, cls = "", dica = "") => `<button type="button" class="kpi ${cls}" data-kpi='${esc(JSON.stringify(filtro))}' title="${esc(dica || `Mostrar: ${rotulo}`)}">
       <span class="kpi-label">${esc(rotulo)}</span><b>${n(valor)}</b></button>`;
+    // carteira = clientes com pelo menos um contrato (cada cliente conta uma vez); contratos contam um a um
+    const cart = d.carteira || {};
     box.hidden = !d.total;
-    box.innerHTML = kpi("Clientes na carteira", d.total, {}, "", "Mostrar todos os clientes")
-      + kpi("Contratados", d.situacao_contratual?.Contratado, { contrato: "sim" }, "ok")
-      + kpi("Sem contrato", d.situacao_contratual?.["Cliente sem contrato"], { contrato: "nao" }, "warn")
+    box.innerHTML = kpi("Clientes na carteira", cart.clientes, { contrato: "sim" }, "ok",
+        "Clientes com pelo menos um contrato vinculado (cada cliente conta uma vez, mesmo com vários contratos)")
+      + kpi("Contratos na carteira", cart.contratos, { contrato: "sim" }, "",
+        "Contratos cadastrados, contados um a um. Mostra os clientes que têm contrato")
+      + kpi("Sem contrato", cart.fora_da_carteira, { contrato: "nao" }, "warn",
+        "Clientes cadastrados sem nenhum contrato: não entram na carteira")
       + kpi("Ex-clientes", tipos["Ex-cliente"], { tipo_cadastro: "Ex-cliente" }, "muted-kpi")
       + kpi("Pendentes de identificação", d.com_pendencia, { pendente: "algum" }, "alert",
         "Clientes com algum campo do perfil comercial sem identificação automática");

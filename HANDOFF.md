@@ -22,6 +22,28 @@ Melhorar o módulo de importação SEM reconstruir o app, preservando cadastros/
 
 ## 4. ESTADO ATUAL
 
+### Rodada 36 — "Negócios" passa a se chamar "Oportunidades" (só na interface)
+- Menu, título, botões, diálogos, mensagens, Configurações, perfil do cliente, cartão e diálogo da tarefa, CSV de
+  atividades (coluna "Oportunidade"). Endereço exibido `#oportunidades`; `#negocios` continua valendo (lerHash).
+- NADA mudou no banco nem na API: tabelas `negocios`/`negocios_historico`, `/api/negocios`, `negocio_id`, chave
+  `funil_negocios`, nomes internos (negocios.js, view-deals). Primeira etapa padrão: "Nova oportunidade" (id `novo`);
+  o Supabase não tinha etapas salvas, então aparece o nome novo. Etapas salvas mantêm o nome que o usuário deu.
+
+### Rodada 36 — Carteira = clientes com contrato
+- Tela Clientes: "Clientes na carteira" = clientes com ≥1 contrato (antes contava todos os cadastrados);
+  "Contratos na carteira" = contratos um a um; "Sem contrato" = fora da carteira. `/api/perfil/diagnostico` ganhou
+  `carteira` {clientes, contratos, fora_da_carteira, contratos_sem_cliente, numeros_duplicados}.
+- Supabase (19/12/2026): 1.279 cadastrados, 485 na carteira, 794 sem contrato, 515 contratos, 25 clientes com mais de
+  um (máx. 5), 0 contrato sem cliente, 0 número duplicado (nem normalizado), 0 CPF/CNPJ repetido.
+- Relatórios: subtítulo diz "cadastrado(s)" (era "na carteira"); Início continua com "Contratos na carteira".
+
+### Rodada 37 — Listagem de atividades ajustada à referência do Agendor
+- "+ Adicionar atividade" (com seta de tipo) no fim da barra de filtros; linha de baixo: "Ordenado por: … · N
+  atividades" à esquerda; pesquisa, Etapa e Responsável à direita (o botão "Etapas" saiu daqui: fica em Configurações).
+- Cartão: ícone em círculo + nome + "Criada em dd/mm/aaaa às hh:mm"; à direita "Prazo: dd/mm/aaaa às hh:mm" e
+  Finalizar; rodapé: criada por, responsáveis, etapa, Waze, Google, editar e excluir. Excluir sempre aparece; quando
+  não pode, fica apagado e explica o motivo ao clicar (histórico / automática → Cancelada).
+
 ### Rodada 35 — Tarefas · Listagem em cartões de atividade (referência: Agendor)
 - Cabeçalho "Atividades" (Listagem e Calendário): Importar, Exportar, Listagem | Calendário, "Integrar com Google Agenda"
   (abre Configurações → Integrações).

@@ -347,7 +347,7 @@
         <div class="tarefa-meta"><span title="Prazo">${ICO.cal} ${esc(dataBR(v.data))}${v.hora ? ` ${esc(v.hora)}` : ""}</span>
           <span title="Responsável">${ICO.user} ${esc(v.vendedor || "sem responsável")}</span>
           ${v.realizada_em ? `<span>${ICO.check} realizada em ${esc(dataBR(v.realizada_em))}</span>` : ""}</div>
-        ${v.negocio_id ? `<div class="tarefa-negocio"><span class="muted">Negócio:</span> <button type="button" class="link" data-abrir-negocio="${v.negocio_id}">${esc(v.negocio_titulo || "oportunidade")}</button></div>` : ""}
+        ${v.negocio_id ? `<div class="tarefa-negocio"><span class="muted">Oportunidade:</span> <button type="button" class="link" data-abrir-negocio="${v.negocio_id}">${esc(v.negocio_titulo || "oportunidade")}</button></div>` : ""}
         ${v.observacoes ? `<p class="tarefa-obs">${esc(v.observacoes)}</p>` : ""}
       </div>
       <div class="tarefa-acoes">
@@ -439,6 +439,8 @@
     return `${+s.slice(8, 10)}/${MESES_ABREV[+s.slice(5, 7) - 1]}${ano !== atual ? `/${ano}` : ""}`;
   };
 
+  const dataHoraBR = (d, h) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}${h ? ` às ${h}` : ""}` : "");
+
   function abrirTarefas(params = {}) {
     const chaves = ["periodo", "tipo", "vendedor", "etapa", "q", "situacao"].filter((k) => params[k] !== undefined);
     if (chaves.length) {                     // atalho do Início: aplica os filtros e limpa o endereço
@@ -485,23 +487,25 @@
           ${PERIODOS.filter(([k]) => k !== "atrasadas" || f.campo === "data").map(([k, r]) => `<option value="${k}"${f.periodo === k ? " selected" : ""}>${r}</option>`).join("")}</select></label>
         ${f.periodo === "personalizado" ? `<label class="filter-inline"><span class="sr-only">De</span><input type="date" id="tk-de" value="${esc(f.de)}" aria-label="De"></label>
           <label class="filter-inline"><span class="sr-only">Até</span><input type="date" id="tk-ate" value="${esc(f.ate)}" aria-label="Até"></label>` : ""}
-      </div>`;
-    const etapas = tk.etapas.length ? tk.etapas : ((quadro.cfg && quadro.cfg.colunas) || []);
-    $("#tk-linha").innerHTML = `
+      </div>
       <div class="at-novo">
         <button type="button" class="btn btn-primary" data-nova-tarefa>+ Adicionar atividade</button><button type="button" class="btn btn-primary at-novo-seta" data-at-novo-menu aria-haspopup="menu" aria-expanded="false" title="Escolher o tipo de atividade"><span class="sr-only">Escolher o tipo</span>▾</button>
         <div class="at-novo-menu" role="menu" hidden>${Object.keys(TIPOS).map((k) => `<button type="button" role="menuitem" data-at-novo="${k}">${ICO_TIPO[k] || ""} ${esc(rotuloTipo(k))}</button>`).join("")}</div>
-      </div>
-      <input type="search" id="tk-busca" class="tk-busca at-busca${f.filtrosAbertos ? " aberto" : ""}" placeholder="Pesquisar cliente, responsável ou observação" value="${esc(f.q)}" aria-label="Pesquisar atividades">
-      <div class="at-info tk-mais${f.filtrosAbertos ? " aberto" : ""}">
-        <label class="at-ordem"><span class="sr-only">Ordenar</span><select id="tk-ordem">
+      </div>`;
+    const etapas = tk.etapas.length ? tk.etapas : ((quadro.cfg && quadro.cfg.colunas) || []);
+    $("#tk-linha").innerHTML = `
+      <div class="at-resumo">
+        <label class="at-ordem"><span>Ordenado por:</span><select id="tk-ordem">
           ${ORDENS.map(([k, r]) => `<option value="${k}"${f.ordem === k ? " selected" : ""}>${r}</option>`).join("")}</select></label>
+        <span class="at-sep" aria-hidden="true">·</span>
         <span class="at-total" id="tk-total">${f.total ? `${f.total.toLocaleString("pt-BR")} atividade${f.total === 1 ? "" : "s"}` : ""}</span>
+      </div>
+      <div class="at-info tk-mais${f.filtrosAbertos ? " aberto" : ""}">
+        <input type="search" id="tk-busca" class="tk-busca at-busca" placeholder="Pesquisar atividade" value="${esc(f.q)}" aria-label="Pesquisar cliente, responsável ou observação" title="Pesquisar cliente, responsável ou observação">
         <label class="at-rotulo"><span>Etapa</span><select id="tk-etapa"><option value="">Todas</option>
           ${etapas.map((c) => `<option value="${esc(c.id)}"${c.id === f.etapa ? " selected" : ""}>${esc(c.nome)}</option>`).join("")}</select></label>
         <label class="at-rotulo"><span>Responsável</span><select id="tk-vendedor"><option value="">Todos</option>
           ${vendedores().map((v) => `<option${v === f.vendedor ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
-        <button type="button" class="btn btn-sm" data-et-tarefas title="Adicionar, renomear, ordenar ou excluir etapas das tarefas">Etapas</button>
       </div>`;
     if (foco) { const b = $("#tk-busca"); b.focus(); b.setSelectionRange(b.value.length, b.value.length); }
   }
@@ -532,7 +536,7 @@
   function cartaoTarefa(v) {
     const pend = v.status === "agendada";
     const feita = v.status === "realizada";
-    const prazo = `${curtaBR(v.data)}${v.hora ? ` ${esc(v.hora)}` : ""}`;
+    const prazo = esc(dataHoraBR(v.data, v.hora));
     const classePrazo = !pend ? "fechado" : v.atrasada ? "atrasado" : v.data === tk.hoje ? "hoje" : "";
     const criador = v.criado_por || (v.origem === "automatica" ? "Sistema" : "");
     return `<article class="at-card${v.atrasada ? " atrasada" : ""}${pend ? "" : " fechada"}${emGravacao.has(v.id) ? " salvando" : ""}" data-tarefa="${v.id}">
@@ -544,14 +548,12 @@
         <span class="at-card-ico tp-${esc(v.tipo)}" aria-hidden="true">${ICO_TIPO[v.tipo] || ""}</span>
         <div class="at-card-titulo">
           <button type="button" class="at-nome" data-visita="${v.id}">${esc(v.tipo_rotulo || rotuloTipo(v.tipo))}</button>
-          <span class="at-criada">${v.criado_br ? `Criada ${curtaBR(v.criado_br)} ${esc(v.criado_br.slice(11, 16))}` : "Criada —"}${v.origem === "automatica" ? ` · automática${v.ajustada ? " (ajustada)" : ""}` : ""}</span>
-          <span class="at-tags">${etapaPill(v)} ${googlePill(v)}</span>
+          <span class="at-criada">${v.criado_br ? `Criada em ${esc(dataHoraBR(v.criado_br.slice(0, 10), v.criado_br.slice(11, 16)))}` : "Criada em —"}${v.origem === "automatica" ? ` · automática${v.ajustada ? " (ajustada)" : ""}` : ""}</span>
         </div>
         <div class="at-card-prazo">
-          ${pend ? wazeBotao(v) : ""}
           <span class="at-prazo ${classePrazo}" title="${v.atrasada ? "Prazo vencido" : "Prazo"}">Prazo: ${prazo}</span>
           ${pend ? `<label class="at-fin"><input type="checkbox" data-finalizar="${v.id}"> Finalizar</label>`
-            : `<span class="at-fin feito" title="${esc(v.finalizada_por ? `Por ${v.finalizada_por}` : "")}">${feita ? `${ICO.check} Finalizada ${v.finalizada_em ? `${curtaBR(v.finalizada_em)} ${esc(v.finalizada_em.slice(11, 16))}` : curtaBR(v.realizada_em)}` : esc(v.status_rotulo)}</span>`}
+            : `<span class="at-fin feito" title="${esc(v.finalizada_por ? `Por ${v.finalizada_por}` : "")}">${feita ? `${ICO.check} Finalizada em ${esc(v.finalizada_em ? dataHoraBR(v.finalizada_em.slice(0, 10), v.finalizada_em.slice(11, 16)) : dataHoraBR(v.realizada_em))}` : esc(v.status_rotulo)}</span>`}
         </div>
       </div>
       ${v.observacoes ? `<div class="at-card-obs">${esc(v.observacoes)}</div>` : ""}
@@ -560,8 +562,10 @@
         <span class="at-pessoa">Responsáveis ${avatar(v.vendedor, "sem responsável")}</span>
         ${tk.etapas.length ? `<label class="tk-mover"><span class="sr-only">Etapa</span><select data-mover="${v.id}" aria-label="Etapa da atividade" title="Mudar a etapa">${opcoesEtapa(v)}</select></label>` : ""}
         <span class="at-acoes">
+          ${pend ? wazeBotao(v) : ""}${googlePill(v)}
           <button type="button" class="at-icone" data-visita="${v.id}" title="${feita ? "Ver atividade" : "Editar atividade"}" aria-label="${feita ? "Ver" : "Editar"}">${ICO_AT.editar}</button>
-          ${v.pode_excluir ? `<button type="button" class="at-icone perigo" data-at-excluir="${v.id}" title="Excluir atividade" aria-label="Excluir">${ICO_AT.excluir}</button>` : ""}
+          ${v.pode_excluir ? `<button type="button" class="at-icone perigo" data-at-excluir="${v.id}" title="Excluir atividade" aria-label="Excluir">${ICO_AT.excluir}</button>`
+            : `<button type="button" class="at-icone desab" aria-disabled="true" data-at-sem-excluir="${v.origem === "automatica" && pend ? "auto" : "hist"}" title="${v.origem === "automatica" && pend ? "Atividade automática: para tirar da agenda, mude a etapa para Cancelada" : "Faz parte do histórico: não pode ser excluída"}" aria-label="Excluir (indisponível)">${ICO_AT.excluir}</button>`}
         </span>
       </footer></article>`;
   }
@@ -675,6 +679,8 @@
       finalizar(fin, tk.lista, (d) => aplicarSalva(d.visita), () => { fin.checked = false; card?.classList.remove("salvando"); });
       return;
     }
+    const semEx = e.target.closest("[data-at-sem-excluir]");
+    if (semEx) { toast(semEx.title); return; }
     const ex = e.target.closest("[data-at-excluir]");
     if (ex) { excluirAtividade(+ex.dataset.atExcluir, ex); return; }
     const pag = e.target.closest("[data-tf-pag]");
@@ -1007,8 +1013,8 @@
       sel.innerHTML = `<option value="">Nenhuma</option>${lista.map((x) => `<option value="${x.id}">${esc(x.titulo)}${x.col ? ` · ${esc(x.col)}` : ""}</option>`).join("")}`;
       sel.value = escolhido;
       $("#vis-negocio-ajuda").textContent = lista.length
-        ? "Opcional: ligue a tarefa a uma oportunidade deste cliente. A etapa do negócio não muda."
-        : "Este cliente não tem oportunidades em Negócios.";
+        ? "Opcional: ligue a tarefa a uma oportunidade deste cliente. A etapa da oportunidade não muda."
+        : "Este cliente não tem oportunidades.";
     } catch { /* sem a lista, o vínculo atual continua como está */ }
   }
 

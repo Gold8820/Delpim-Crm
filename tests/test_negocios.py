@@ -42,7 +42,7 @@ def _coluna(d, etapa):
 
 def test_etapas_padrao_e_quadro_vazio(client):
     d = client.get("/api/negocios").json
-    assert [c["nome"] for c in d["colunas"]] == ["Novo negócio", "Primeiro contato", "Em negociação",
+    assert [c["nome"] for c in d["colunas"]] == ["Nova oportunidade", "Primeiro contato", "Em negociação",
                                                  "Proposta enviada", "Ganho", "Perdido"]
     assert all(c["total"] == 0 and c["negocios"] == [] for c in d["colunas"])   # colunas vazias aparecem
     assert d["indicadores"] == {"total": 0, "abertos": 0, "valor_aberto": 0, "ganhos": 0, "valor_ganho": 0,
@@ -61,7 +61,7 @@ def test_cadastrar_com_cliente_ou_empresa_sem_criar_tarefa_nem_contrato(client, 
     assert consulta("SELECT COUNT(*) FROM visitas")[0][0] == 0         # nenhuma tarefa criada
     assert consulta("SELECT COUNT(*) FROM contratos")[0][0] == 0       # nenhum contrato criado
     h = client.get(f"/api/negocios/{a['id']}").json["historico"]
-    assert len(h) == 1 and h[0]["etapa_anterior"] is None and h[0]["etapa_nova"] == "Novo negócio"
+    assert len(h) == 1 and h[0]["etapa_anterior"] is None and h[0]["etapa_nova"] == "Nova oportunidade"
     assert h[0]["usuario"] == "ana@exemplo.com"
 
 
@@ -89,8 +89,8 @@ def test_mover_grava_etapa_fechamento_e_historico(client, consulta, usuario):
     assert reaberto["fechado_em"] is None
     h = client.get(f"/api/negocios/{n['id']}").json["historico"]
     assert [(x["etapa_anterior"], x["etapa_nova"]) for x in h] == [
-        ("Ganho", "Proposta enviada"), ("Em negociação", "Ganho"), ("Novo negócio", "Em negociação"),
-        (None, "Novo negócio")]
+        ("Ganho", "Proposta enviada"), ("Em negociação", "Ganho"), ("Nova oportunidade", "Em negociação"),
+        (None, "Nova oportunidade")]
     # etapa inexistente: nada muda e a tela recebe o erro (o cartão volta)
     r = client.post(f"/api/negocios/{n['id']}/mover", json={"etapa": "nao_existe"})
     assert r.status_code == 409
@@ -151,7 +151,7 @@ def test_personalizar_etapas(client, usuario):
     cols[1]["nome"] = "Contato feito"
     cols.insert(0, cols.pop(3))
     d = client.put("/api/configuracoes/negocios", json={"colunas": cols}).json
-    assert [c["nome"] for c in d["colunas"]][:2] == ["Proposta enviada", "Novo negócio"]
+    assert [c["nome"] for c in d["colunas"]][:2] == ["Proposta enviada", "Nova oportunidade"]
     assert client.get(f"/api/negocios/{n['id']}").json["negocio"]["etapa_nome"] == "Contato feito"
     # tipo de etapa salva não muda
     mudar = [dict(c) for c in cols]
@@ -243,7 +243,7 @@ def test_novo_negocio_entra_no_topo_e_cartoes_podem_ser_reordenados(client, cons
     assert _ids(d, "em_negociacao") == [b, a, c] and _ids(d, "novo") == []
     assert consulta("SELECT COUNT(*) FROM negocios")[0][0] == 3                # nada duplicado
     assert [r["etapa_nova"] for r in consulta("SELECT etapa_nova FROM negocios_historico WHERE negocio_id = %s "
-                                              "ORDER BY id", (a,))] == ["Novo negócio", "Em negociação"]
+                                              "ORDER BY id", (a,))] == ["Nova oportunidade", "Em negociação"]
     # antes_de de outra etapa (ou inexistente) é ignorado: fim da etapa
     client.post(f"/api/negocios/{b}/mover", json={"etapa": "em_negociacao", "antes_de": 999999})
     assert _ids(client.get("/api/negocios").json, "em_negociacao") == [a, c, b]

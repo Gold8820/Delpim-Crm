@@ -770,14 +770,15 @@ function wireDelete() {
    Navegação entre telas
    ======================================================================== */
 const VIEWS = { inicio: ["#view-home", "Início"], clientes: ["#view-clients", "Clientes"],
-  tarefas: ["#view-tasks", "Tarefas"], negocios: ["#view-deals", "Negócios"], calendario: ["#view-calendar", "Tarefas · Calendário"],
+  tarefas: ["#view-tasks", "Tarefas"], negocios: ["#view-deals", "Oportunidades"], calendario: ["#view-calendar", "Tarefas · Calendário"],
   relatorios: ["#view-reports", "Relatórios"], importacao: ["#view-import", "Importação"],
   configuracoes: ["#view-config", "Configurações"], cliente: ["#view-profile", "Cliente"] };
 
 /* #nome/argumento?filtros  (ex.: #cliente/42, #tarefas?periodo=hoje, #clientes?classificacao=A) */
 function lerHash() {
   const [caminho, qs = ""] = location.hash.slice(1).split("?");
-  const [nome, arg] = caminho.split("/");
+  let [nome, arg] = caminho.split("/");
+  if (nome === "oportunidades") nome = "negocios";   // endereço exibido; #negocios continua valendo
   return { nome: VIEWS[nome] ? nome : "inicio", arg, params: Object.fromEntries(new URLSearchParams(qs)) };
 }
 

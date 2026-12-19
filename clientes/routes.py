@@ -934,7 +934,7 @@ def visitas_exportar():
     linhas = visitas.listar(db, **filtros, limite=20000, ordem=a.get("ordem", "data"))
     buffer = io.StringIO()
     w = csv.writer(buffer, delimiter=";")
-    w.writerow(["Código", "Cliente", "Tipo", "Data", "Hora", "Responsável", "Etapa", "Status", "Negócio",
+    w.writerow(["Código", "Cliente", "Tipo", "Data", "Hora", "Responsável", "Etapa", "Status", "Oportunidade",
                 "Observações", "Criada em", "Criada por", "Realizada em", "Finalizada em", "Finalizada por", "Origem"])
     br = lambda d: f"{d[8:10]}/{d[5:7]}/{d[:4]}" if d and len(d) >= 10 else ""  # noqa: E731
     for v in linhas:
@@ -1089,7 +1089,7 @@ def negocios_get(negocio_id: int):
     db = get_db()
     d = negocios.obter(db, negocio_id)
     if d is None:
-        return error("Negócio não encontrado.", 404)
+        return error("Oportunidade não encontrada.", 404)
     # tarefas ligadas a esta oportunidade (as mesmas da tela Tarefas): as próximas primeiro, até 100
     return jsonify({"negocio": d, "historico": negocios.historico(db, negocio_id),
                     "tarefas": visitas.listar(db, negocio_id=negocio_id, limite=100),
@@ -1106,7 +1106,7 @@ def _negocio_gravar(fn):
         return _visita_erro(exc)
     except dbmod.IntegrityError:
         db.rollback()
-        return error("Não foi possível salvar o negócio (dados inválidos).", 409)
+        return error("Não foi possível salvar a oportunidade (dados inválidos).", 409)
     return r
 
 
@@ -1114,14 +1114,14 @@ def _negocio_gravar(fn):
 def negocios_create():
     def fn(db):
         novo = negocios.criar(db, request.get_json(silent=True), _usuario())
-        return jsonify({"negocio": negocios.obter(db, novo), "mensagem": "Negócio cadastrado."}), 201
+        return jsonify({"negocio": negocios.obter(db, novo), "mensagem": "Oportunidade cadastrada."}), 201
     return _negocio_gravar(fn)
 
 
 @bp.put("/api/negocios/<int:negocio_id>")
 def negocios_update(negocio_id: int):
     return _negocio_gravar(lambda db: jsonify({"negocio": negocios.atualizar(db, negocio_id, request.get_json(silent=True),
-                                                                          _usuario()), "mensagem": "Negócio salvo."}))
+                                                                          _usuario()), "mensagem": "Oportunidade salva."}))
 
 
 @bp.post("/api/negocios/<int:negocio_id>/mover")
@@ -1139,7 +1139,7 @@ def negocios_mover(negocio_id: int):
 def negocios_delete(negocio_id: int):
     def fn(db):
         negocios.excluir(db, negocio_id)
-        return jsonify({"ok": True, "mensagem": "Negócio excluído."})
+        return jsonify({"ok": True, "mensagem": "Oportunidade excluída."})
     return _negocio_gravar(fn)
 
 

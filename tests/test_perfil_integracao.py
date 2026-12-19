@@ -358,3 +358,20 @@ def test_reimportacao_sem_alteracoes_preenche_clientes_antigos(client, consulta)
     c = por_doc(client)[cnpj(1)]
     assert (c["escritorio_contabil"], c["regiao1"], c["regiao2"]) == ("CONTABILIDADE DETECTA", "Zona Leste", "PENHA")
     assert len(lista(client, segmento="ADEGA", regiao1="Zona Leste")["clientes"]) == 1
+
+
+def test_carteira_so_conta_clientes_com_contrato(client, consulta):
+    """Carteira = clientes com pelo menos um contrato (cada um conta uma vez); contratos contam um a um."""
+    importar(client)
+    antes = client.get("/api/perfil/diagnostico").json["carteira"]
+    assert antes["clientes"] == 3 and antes["fora_da_carteira"] == 6
+    assert antes["contratos"] == consulta("SELECT COUNT(*) FROM contratos")[0][0]
+    assert antes["contratos_sem_cliente"] == 0 and antes["numeros_duplicados"] == 0
+    # um cliente da carteira ganha um segundo contrato: continua um cliente, os contratos sobem 1
+    cid = consulta("SELECT cliente_id FROM contratos ORDER BY id LIMIT 1")[0][0]
+    consulta("INSERT INTO contratos (cliente_id, numero, criado_em, atualizado_em) VALUES (%s, 'EXTRA-2', 'x', 'x')", (cid,))
+    depois = client.get("/api/perfil/diagnostico").json["carteira"]
+    assert depois["clientes"] == 3 and depois["contratos"] == antes["contratos"] + 1
+    assert depois["fora_da_carteira"] == 6
+    # o filtro do indicador (contrato=sim) mostra exatamente os clientes da carteira
+    assert lista(client, contrato="sim")["total"] == 3

@@ -518,13 +518,13 @@ def _negocio(db, valor, cliente_id: int, erros: dict) -> int | None:
     try:
         nid = int(valor)
     except (TypeError, ValueError):
-        erros["negocio_id"] = "Negócio inválido."
+        erros["negocio_id"] = "Oportunidade inválida."
         return None
     r = db.execute("SELECT cliente_id FROM negocios WHERE id = %s", (nid,)).fetchone()
     if r is None:
-        erros["negocio_id"] = "Este negócio não existe mais."
+        erros["negocio_id"] = "Esta oportunidade não existe mais."
     elif r[0] != cliente_id:
-        erros["negocio_id"] = "O negócio escolhido é de outro cliente."
+        erros["negocio_id"] = "A oportunidade escolhida é de outro cliente."
     return nid
 
 

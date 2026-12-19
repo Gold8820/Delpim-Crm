@@ -183,8 +183,8 @@
           ${campo("Escritório de contabilidade", c.escritorio_contabil)}${campo("Região 1 (zona)", c.regiao1)}${campo("Região 2", c.regiao2)}</dl>
           <h3 class="sub">Valores mensais</h3>${valores}</section>
         <section class="bloco bloco-largo"><header class="bloco-cab"><h2>Contratos</h2><span class="muted">${n((c.contratos || []).length)}</span></header>${contratos}</section>
-        <section class="bloco bloco-largo"><header class="bloco-cab"><h2>Negócios</h2><span class="muted" id="pf-ng-n"></span>
-          <button type="button" class="btn btn-sm pf-ng-novo" data-perfil="negocio">+ Novo negócio</button></header>
+        <section class="bloco bloco-largo"><header class="bloco-cab"><h2>Oportunidades</h2><span class="muted" id="pf-ng-n"></span>
+          <button type="button" class="btn btn-sm pf-ng-novo" data-perfil="negocio">+ Nova oportunidade</button></header>
           <div id="pf-ng-corpo"><p class="muted vazio">Carregando oportunidades…</p></div></section>
         <section class="bloco bloco-largo"><header class="bloco-cab"><h2>Próximas visitas e tarefas</h2><span class="muted">${n(agendadas.length)}</span></header>
           ${tabTarefas(agendadas, true, "Nenhuma tarefa agendada.")}
@@ -216,7 +216,7 @@
           : `<p class="muted vazio">Nenhuma oportunidade para este cliente.</p>`;
       }, { fresco: 15000, box, chave: "perfil-negocios" });
     } catch (err) {
-      if ($("#pf-ng-corpo")) $("#pf-ng-corpo").innerHTML = `<p class="muted vazio">Não foi possível carregar os negócios: ${esc(err.message)}</p>`;
+      if ($("#pf-ng-corpo")) $("#pf-ng-corpo").innerHTML = `<p class="muted vazio">Não foi possível carregar as oportunidades: ${esc(err.message)}</p>`;
     }
   }
   document.addEventListener("negocio-salvo", () => {
@@ -305,7 +305,7 @@
     const lista = (extra) => `#clientes?${qs({ ...f, mes: d.mes, ...extra })}`;
     const total = d.total_clientes;
     const ativos = Object.entries(f).filter(([k, v]) => v && k !== "mes").length;
-    $("#rel-sub").textContent = `${n(total)} cliente(s)${ativos ? " nos filtros" : " na carteira"} · valores de ${d.mes ? monthLabel(d.mes) : "—"}`;
+    $("#rel-sub").textContent = `${n(total)} cliente(s)${ativos ? " nos filtros" : " cadastrado(s)"} · valores de ${d.mes ? monthLabel(d.mes) : "—"}`;
 
     // curva
     const cv = d.por_curva;
